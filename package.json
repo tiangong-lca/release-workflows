@@ -20,6 +20,6 @@
     "doctor": "node workflows/environment/cli.mjs check"
   },
   "devDependencies": {
-    "prettier": "3.9.6"
+    "prettier": "3.10.1"
   }
 }
