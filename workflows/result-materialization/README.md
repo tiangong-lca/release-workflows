@@ -13,8 +13,8 @@ whenToUpdate:
 checkPaths:
   - workflows/result-materialization/**
 lastReviewedAt: 2026-12-07
-lastReviewedCommit: b7e411918723e4a0a89077ecf7b6f0bd52b346a3
-lastReviewedNote: "Release #135: reviewed Environment workflow ownership, shared scoped configuration, diagnostic/local setup boundaries and unchanged business artifact/authorization semantics."
+lastReviewedCommit: 0c20196100425d34081bb0d4021c569a5ff07c10
+lastReviewedNote: "Release #173: reviewed cross-platform detached Node background runner and SIGTERM cancel-race guard, unified NFC canonical JSON/hashJson across all four workflows, deduplicated Result variant version resolution, removed zero-reference dead exports, and added single-exchange/LifeCycleModel golden tests."
 related:
   - AGENTS.md
   - design/result-process-and-lifecycle-model.md
@@ -160,7 +160,7 @@ node cli.mjs materialize \
 
 依赖只从仓库根唯一 `pnpm-lock.yaml` 安装。Process 和 LifeCycleModel 的 schema 门禁使用发布版 `@tiangong-lca/tidas-sdk@0.6.0`；本 Workflow 保持纯 JavaScript/MJS，不携带 TypeScript compiler 或 schema codegen 运行时。
 
-大批量任务使用同一个 materialization engine 的薄 `nohup` 包装：
+大批量任务使用同一个 materialization engine 的跨平台 detached Node 后台包装：
 
 ```bash
 # 立即返回 jobId、PID、日志路径和下一条查询命令
@@ -191,7 +191,7 @@ alternatives），所有命令使用当前机器上的绝对 `cli.mjs` 入口，
 
 默认 Job 目录位于 `.release/result-materialization/jobs/<jobId>/`，默认 intake 和 materialization 则分别位于 `intakes/<calculation-id>/<bundle-content-hash>/` 与 `materializations/<calculation-id>/<bundle-content-hash>/<materialization-key-sha256>/`。`--artifact-root` 可以整体迁移这个本地 workspace。高级场景仍可显式提供 `--out-dir`，但不会覆盖已有目录。
 
-后台命令不建立 daemon、队列或自动重试。`start` 只表示本地请求已经持久化并交给 `nohup` runner；只有 `job get` 返回 `succeeded` 且最终 manifest 存在时，Materialization 才成功。状态可区分 `queued`、`running`、`cancelling`、`succeeded`、`failed`、`cancelled` 和 `interrupted`。`job logs` 默认返回最后 100 行，允许 1–500 行，并截断超长单行，避免把大型内容写入 stdout。
+后台命令不建立 daemon、队列或自动重试。`start` 只表示本地请求已经持久化并交给跨平台 detached Node runner；只有 `job get` 返回 `succeeded` 且最终 manifest 存在时，Materialization 才成功。状态可区分 `queued`、`running`、`cancelling`、`succeeded`、`failed`、`cancelled` 和 `interrupted`，进度写入不会把 `cancelling` 覆盖回 `running`。`job logs` 默认返回最后 100 行，允许 1–500 行，并截断超长单行，避免把大型内容写入 stdout。
 
 Runner 在 phase/progress 更新以及每 5 秒记录结构化资源采样。`job get` 的 `resources` 提供 RSS、heap used/limit、external/array buffers、CPU、阶段/总耗时、当前吞吐、ETA、已写 canonical bytes 和目标磁盘可用空间；`job logs` 中的 `resource_sample` 用于观察趋势。采样是 best-effort，不参与 canonical identity、version 或成功判定。
 

@@ -16,8 +16,8 @@ whenToUpdate:
 checkPaths:
   - workflows/result-materialization/**
 lastReviewedAt: 2026-12-07
-lastReviewedCommit: b7e411918723e4a0a89077ecf7b6f0bd52b346a3
-lastReviewedNote: "Release #106: reviewed copy-only historical metadata compatibility and comment preservation; recipe v2 and metadata policy v2 isolate regenerated artifacts without changing identity or numerical reconstruction."
+lastReviewedCommit: 0c20196100425d34081bb0d4021c569a5ff07c10
+lastReviewedNote: "Release #173: reviewed deduplicated exact-source variant version planning, NFC canonical hashing, single-exchange source compatibility, and golden Result/LifeCycleModel verification; domain identity, one-hop semantics, and numerical reconstruction remain unchanged."
 related:
   - ../README.md
   - ../AGENTS.md

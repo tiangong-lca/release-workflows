@@ -3,7 +3,7 @@ import { createWriteStream } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import canonicalize from "canonicalize";
-import { fail, hashJson, sha256Bytes } from "./common.mjs";
+import { fail, hashJson, normalizeStrings, sha256Bytes } from "./common.mjs";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 const VERSION = /^[0-9]{2}\.[0-9]{2}\.[0-9]{3}$/u;
@@ -140,20 +140,21 @@ export async function writePublicationCatalogFile(catalog, filePath) {
     hash.update(chunk, "utf8");
     stream.write(chunk);
   };
+  const encode = (value) => canonicalize(normalizeStrings(value));
   write(
-    `{"canonicalDatasetIndexSha256":${canonicalize(catalog.canonicalDatasetIndexSha256)},`,
+    `{"canonicalDatasetIndexSha256":${encode(catalog.canonicalDatasetIndexSha256)},`,
   );
-  write(`"catalogSetHash":${canonicalize(catalog.catalogSetHash)},`);
-  write(`"components":${canonicalize(catalog.components)},`);
-  write(`"datasetCount":${canonicalize(catalog.datasetCount)},`);
+  write(`"catalogSetHash":${encode(catalog.catalogSetHash)},`);
+  write(`"components":${encode(catalog.components)},`);
+  write(`"datasetCount":${encode(catalog.datasetCount)},`);
   write(`"datasets":[`);
   let first = true;
   for (const dataset of catalog.datasets) {
-    const chunk = canonicalize(dataset);
+    const chunk = encode(dataset);
     write(first ? chunk : `,${chunk}`);
     first = false;
   }
-  write(`],"schemaVersion":${canonicalize(catalog.schemaVersion)}}\n`);
+  write(`],"schemaVersion":${encode(catalog.schemaVersion)}}\n`);
   await new Promise((resolve, reject) =>
     stream.end((error) => (error ? reject(error) : resolve())),
   );

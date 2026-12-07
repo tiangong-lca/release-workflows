@@ -155,7 +155,7 @@ test("every Result Materialization action exposes local help without executing",
       ["materialize", "--help"],
       /--output-type <result-process\|lifecycle-model>/,
     ],
-    [["materialize", "start", "--help"], /observable local nohup job/],
+    [["materialize", "start", "--help"], /observable local background job/],
     [["job", "get", "--help"], /progress, resources, throughput, and ETA/],
     [["job", "logs", "--help"], /--tail <1-500>/],
     [["job", "cancel", "--help"], /Request cancellation/],
@@ -185,7 +185,7 @@ test("Result Materialization recovery commands are cwd-independent and actionabl
   assert.match(payload.nextActions[0].command, /materialize --help/);
 });
 
-test("nohup jobs expose bounded status, logs, and terminal cancellation", async () => {
+test("background jobs expose bounded status, logs, and terminal cancellation", async () => {
   const cli = new URL("../cli.mjs", import.meta.url);
   const temp = await mkdtemp(path.join(os.tmpdir(), "release-job-"));
   const artifactRoot = path.join(temp, "artifacts");

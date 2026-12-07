@@ -13,8 +13,8 @@ whenToUpdate:
 checkPaths:
   - workflows/release-candidate/**
 lastReviewedAt: 2026-12-07
-lastReviewedCommit: b7e411918723e4a0a89077ecf7b6f0bd52b346a3
-lastReviewedNote: "Release #147: reviewed pg 8.23.1 and pg-query-stream 4.17.1 adoption, complete lock graph and formatting equivalence; exact toolchain, full validation, scoped database access, immutable candidates and publication authority remain unchanged."
+lastReviewedCommit: 0c20196100425d34081bb0d4021c569a5ff07c10
+lastReviewedNote: "Release #173: reviewed unified NFC canonical JSON/hashJson and streamed publication-catalog NFC parity; candidate intake, packaging, qualification, and delivery formats remain unchanged."
 related:
   - AGENTS.md
   - ../../README.md

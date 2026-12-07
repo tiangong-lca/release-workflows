@@ -17,8 +17,8 @@ checkPaths:
   - workflows/dataset-transformation/cli.mjs
   - workflows/dataset-transformation/test/**
 lastReviewedAt: 2026-12-07
-lastReviewedCommit: b7e411918723e4a0a89077ecf7b6f0bd52b346a3
-lastReviewedNote: "Release #135: reviewed Environment workflow ownership, shared scoped configuration, diagnostic/local setup boundaries and unchanged business artifact/authorization semantics."
+lastReviewedCommit: 0c20196100425d34081bb0d4021c569a5ff07c10
+lastReviewedNote: "Release #173: reviewed unified NFC canonical JSON/hashJson parity and single-exchange/LifeCycleModel golden tests; DSL v0 schema, conflict resolution, and execution semantics remain unchanged."
 related:
   - README.md
   - contracts/dataset-transformation-dsl.v0.schema.json

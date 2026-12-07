@@ -105,8 +105,10 @@ export async function materialize({
   resultVersionPlanPath,
   onProgress,
   concurrency = 2,
+  signal,
   prepared,
 }) {
+  throwIfAborted(signal);
   const plan =
     prepared ??
     (await prepareMaterialization({
@@ -154,7 +156,9 @@ export async function materialize({
       onProgress,
       context,
       concurrency,
+      signal,
     });
+    throwIfAborted(signal);
     const request = {
       schemaVersion: "tiangong.release.materialization-request.v1",
       scope: {
@@ -182,6 +186,7 @@ export async function materialize({
         context,
         appendToExisting: true,
         concurrency,
+        signal,
       });
     } else {
       completed = await finalizeResultOnly({
@@ -227,7 +232,9 @@ export async function materialize({
       path.join(completed.path, "materialization-manifest.json"),
       canonicalJson(completed.manifest),
     );
+    throwIfAborted(signal);
     await onProgress?.({ phase: "committing", completed: 0, total: 1 });
+    throwIfAborted(signal);
     await rename(completed.path, target);
     await onProgress?.({ phase: "committing", completed: 1, total: 1 });
     return materializationResult({
@@ -289,6 +296,13 @@ function validateChoices(outputType, resultProcessLayer) {
       "unsupported_result_process_layer",
       `Unsupported Result Process layer: ${resultProcessLayer}`,
     );
+}
+
+function throwIfAborted(signal) {
+  if (!signal?.aborted) return;
+  const reason = signal.reason;
+  if (reason instanceof Error) throw reason;
+  fail("job_cancelled", "Materialization job was cancelled");
 }
 
 function materializationResult({

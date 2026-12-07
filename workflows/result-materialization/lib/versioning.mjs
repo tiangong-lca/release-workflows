@@ -1,4 +1,6 @@
-import { canonicalJson, fail, sha256Bytes } from "./common.mjs";
+import { fail, hashJson } from "./common.mjs";
+
+export { hashJson };
 
 const VERSION = /^(\d{2})\.(\d{2})\.(\d{3})$/;
 const EXCLUDED = new Set([
@@ -8,10 +10,6 @@ const EXCLUDED = new Set([
   "common:referenceToPrecedingDataSetVersion",
   "common:timeStamp",
 ]);
-
-export function hashJson(value) {
-  return sha256Bytes(Buffer.from(canonicalJson(value).trimEnd()));
-}
 
 export function versionSignificantHash(document) {
   return hashJson(stripExcluded(document));
@@ -32,42 +30,6 @@ export function resolveVersion(current, previous) {
     return { version: bump(previous.version, "minor"), change: "minor" };
   }
   return { version: previous.version, change: "reuse" };
-}
-
-export function indexPrevious(previousManifest, datasetTypes) {
-  const allowed = datasetTypes ? new Set(datasetTypes) : null;
-  const datasets = previousDatasets(previousManifest).filter(
-    (dataset) => !allowed || allowed.has(dataset.datasetType),
-  );
-  const result = new Map();
-  for (const dataset of datasets) {
-    for (const field of [
-      "datasetType",
-      "uuid",
-      "version",
-      "versionSignificantHash",
-      "semanticHash",
-      "canonicalContentHash",
-    ]) {
-      if (typeof dataset[field] !== "string" || !dataset[field]) {
-        fail(
-          "previous_manifest_invalid",
-          `Previous dataset is missing ${field}`,
-        );
-      }
-    }
-    if (!VERSION.test(dataset.version)) {
-      fail(
-        "previous_manifest_invalid",
-        `Invalid previous dataset version: ${dataset.version}`,
-      );
-    }
-    const key = `${dataset.datasetType}:${dataset.uuid.toLowerCase()}`;
-    if (result.has(key))
-      fail("previous_lineage_duplicate", `Duplicate previous lineage: ${key}`);
-    result.set(key, dataset);
-  }
-  return result;
 }
 
 export function indexPreviousResultVariants(previousManifest) {

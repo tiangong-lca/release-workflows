@@ -144,7 +144,7 @@ function projectReferenceExchange(unitProcess, axis) {
   const internalId = String(
     data.processInformation.quantitativeReference.referenceToReferenceFlow,
   );
-  const exchanges = data.exchanges.exchange.filter(
+  const exchanges = asArray(data.exchanges?.exchange).filter(
     (exchange) => String(exchange["@dataSetInternalID"]) === internalId,
   );
   if (exchanges.length !== 1) {

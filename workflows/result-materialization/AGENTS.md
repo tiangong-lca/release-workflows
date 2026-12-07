@@ -13,8 +13,8 @@ whenToUpdate:
 checkPaths:
   - workflows/result-materialization/**
 lastReviewedAt: 2026-12-07
-lastReviewedCommit: b7e411918723e4a0a89077ecf7b6f0bd52b346a3
-lastReviewedNote: "Release #135: reviewed Environment workflow ownership, shared scoped configuration, diagnostic/local setup boundaries and unchanged business artifact/authorization semantics."
+lastReviewedCommit: 0c20196100425d34081bb0d4021c569a5ff07c10
+lastReviewedNote: "Release #173: reviewed cross-platform detached Node background runner and SIGTERM cancel-race guard, unified NFC canonical JSON/hashJson across all four workflows, deduplicated Result variant version resolution, removed zero-reference dead exports, and added single-exchange/LifeCycleModel golden tests."
 related:
   - README.md
   - design/result-process-and-lifecycle-model.md
@@ -50,16 +50,16 @@ related:
 
 ## 本地后台 Job
 
-- `materialize start` 只用 `nohup` 启动现有 materialization engine，不拥有独立 recipe、队列、daemon 或自动重试语义。
+- `materialize start` 使用跨平台 detached Node 子进程（`windowsHide: true`，不依赖 POSIX `nohup`）启动现有 materialization engine，不拥有独立 recipe、队列、daemon 或自动重试语义。
 - 顶层命令及 `intake`、`materialize`、`materialize start`、`job get`、`job logs`、`job cancel` 都必须支持无副作用的 `--help`，以退出码 0 返回当前动作所需参数。
 - CLI 返回的帮助、状态、日志、错误恢复和跨 Workflow 命令必须由 `import.meta.url` 生成绝对入口，能够从任意 cwd 复制执行。`nextAction` 必须包含当前状态对应的 `kind`、`description` 和可执行时的 `command`，不能把多个动作压成一段无结构文本。
 - 每次后台尝试使用随机 `jobId`；它只标识执行尝试，不进入 Result/Model identity、version 或 canonical 输出路径。
 - `job.json` 和 request 创建后不可改写；`job.log` 只追加；`status.json` 使用临时 sibling + rename 原子更新；终态写入 `exit-code` 和 `result.json`。
 - `start` 成功只表示请求已持久化且 runner 已启动，不表示 Materialization 成功。
 - `materialize start` 和运行中 `job get` 的首要动作是读取同一个 Job 的有界状态，日志是可选诊断动作；`job get` 观察到 `succeeded` 后必须直接提供绑定输出和原始 Intake 的 Release Intake 准备命令。
-- `job get` 必须同时核对 PID 存活和 command line 中的 runner/job directory，不能只用 `kill(pid, 0)` 判断或操作进程。
+- `job get` 必须同时核对 PID 存活和 command line 中的 runner/job directory（POSIX 使用 `ps`，Windows 使用 `Win32_Process` CIM 查询，不依赖 `ps`），不能只用 `kill(pid, 0)` 判断或操作进程。
 - `job logs` 必须限制 tail 为 1–500，并限制单行长度；不得把数据集内容、secret 或无界错误详情写入 stdout。
-- `job cancel` 只向精确匹配的 runner 发送 `SIGTERM`；终态 Job 的 cancel 是无副作用的幂等读取。
+- `job cancel` 只向精确匹配的 runner 发送 `SIGTERM`；runner 捕获 `SIGTERM` 设置取消标志，进度写入不得把 `cancelling` 覆盖回 `running`；终态 Job 的 cancel 是无副作用的幂等读取。
 - Runner 消失且没有可信 exit code 时标记 `interrupted`，不得猜测成功或自动重试。
 - 进度写入属于 best-effort observability，失败不得改变已经确定性生成或提交的 canonical Materialization 结果。
 - Runner 每 5 秒以及 phase/progress 更新时记录结构化资源采样；`job get` 返回最新 RSS、heap、CPU、磁盘余量、吞吐和 ETA。资源采样失败只能降低可观测性，不能污染 canonical stdout 或改变任务结果。

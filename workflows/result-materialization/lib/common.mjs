@@ -11,20 +11,12 @@ export async function sha256File(path) {
   return hash.digest("hex");
 }
 
-export function canonicalBytes(value) {
-  return Buffer.from(
-    canonicalize(value.normalize ? value.normalize("NFC") : value),
-  );
-}
-
-export function canonicalJson(value) {
-  return `${canonicalize(normalizeStrings(value))}\n`;
-}
-
-function normalizeStrings(value) {
+export function normalizeStrings(value) {
   if (typeof value === "string") return value.normalize("NFC");
   if (Array.isArray(value)) return value.map(normalizeStrings);
   if (value && typeof value === "object") {
+    if (typeof value.toJSON === "function")
+      return normalizeStrings(value.toJSON());
     return Object.fromEntries(
       Object.entries(value).map(([key, item]) => [
         key.normalize("NFC"),
@@ -33,6 +25,14 @@ function normalizeStrings(value) {
     );
   }
   return value;
+}
+
+export function canonicalJson(value) {
+  return `${canonicalize(normalizeStrings(value))}\n`;
+}
+
+export function hashJson(value) {
+  return sha256Bytes(Buffer.from(canonicalize(normalizeStrings(value))));
 }
 
 export function nearlyEqual(left, right) {

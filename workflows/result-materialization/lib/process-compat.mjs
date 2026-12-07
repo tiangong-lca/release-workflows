@@ -52,6 +52,14 @@ export function normalizeCompatibleProcessDocument(document) {
       delete relations.variableParameter;
     }
   }
+  const exchanges = data?.exchanges;
+  if (
+    exchanges?.exchange &&
+    typeof exchanges.exchange === "object" &&
+    !Array.isArray(exchanges.exchange)
+  ) {
+    exchanges.exchange = [exchanges.exchange];
+  }
   return normalized;
 }
 
