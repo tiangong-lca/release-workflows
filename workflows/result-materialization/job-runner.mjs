@@ -148,6 +148,7 @@ try {
     resultProcessLayer: request.resultProcessLayer,
     firstGeneration: request.firstGeneration,
     previousManifestPath: request.previousManifestPath,
+    resultVersionPlanPath: request.resultVersionPlanPath,
     concurrency: request.concurrency,
     onProgress,
   });

@@ -1,10 +1,13 @@
+import { randomUUID } from "node:crypto";
 import {
   access,
+  link,
   mkdir,
   mkdtemp,
   readFile,
   rename,
   rm,
+  unlink,
   writeFile,
 } from "node:fs/promises";
 import path from "node:path";
@@ -49,8 +52,21 @@ export async function writeImmutableDirectory(target, build) {
 }
 
 export async function writeCanonical(file, value) {
-  await mkdir(path.dirname(file), { recursive: true });
-  await writeFile(file, canonicalJson(value), { flag: "wx" });
+  const directory = path.dirname(file);
+  await mkdir(directory, { recursive: true });
+  const temporary = path.join(
+    directory,
+    `.${path.basename(file)}.${process.pid}.${randomUUID()}.tmp`,
+  );
+  try {
+    await writeFile(temporary, canonicalJson(value), {
+      flag: "wx",
+      flush: true,
+    });
+    await link(temporary, file);
+  } finally {
+    await unlink(temporary).catch(() => {});
+  }
 }
 
 export function verifyJsonHash(value, expected, code, label) {

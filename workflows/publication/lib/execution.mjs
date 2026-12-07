@@ -474,6 +474,28 @@ async function ensureExecutionDirectory({ target, evidence }) {
     managerAttestationRowsHash:
       evidence.approval.managerAttestation?.rowsHash ?? null,
   };
+  const artifacts = [
+    ["publication-approval.json", evidence.approval],
+    ["publication-executable-plan.json", evidence.executablePlan],
+    ["publication-target-snapshot.json", evidence.snapshot],
+    ["publication-payload-manifest.json", evidence.payloadManifest],
+  ];
+  for (const [name, value] of artifacts) {
+    const file = path.join(target, name);
+    try {
+      await access(file);
+      const { value: existing } = await readJson(file);
+      if (hashJson(existing) !== hashJson(value))
+        fail(
+          "publication_execution_resume_mismatch",
+          `Existing execution artifact does not match the approved evidence: ${name}`,
+          { artifact: name },
+        );
+    } catch (error) {
+      if (error?.code !== "ENOENT") throw error;
+      await writeCanonical(file, value);
+    }
+  }
   const intentPath = path.join(target, "publication-execution-intent.json");
   try {
     await access(intentPath);
@@ -486,22 +508,6 @@ async function ensureExecutionDirectory({ target, evidence }) {
   } catch (error) {
     if (error?.code !== "ENOENT") throw error;
     await writeCanonical(intentPath, intent);
-    await writeCanonical(
-      path.join(target, "publication-approval.json"),
-      evidence.approval,
-    );
-    await writeCanonical(
-      path.join(target, "publication-executable-plan.json"),
-      evidence.executablePlan,
-    );
-    await writeCanonical(
-      path.join(target, "publication-target-snapshot.json"),
-      evidence.snapshot,
-    );
-    await writeCanonical(
-      path.join(target, "publication-payload-manifest.json"),
-      evidence.payloadManifest,
-    );
   }
 }
 

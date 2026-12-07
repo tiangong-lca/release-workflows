@@ -9,6 +9,7 @@ import test from "node:test";
 import {
   createCalculationBundleStore,
   downloadCalculationBundle,
+  poolFor,
 } from "../adapters/calculation-bundle-store.mjs";
 import { syncDataPlaneEnvironment } from "../runtime/environment-bootstrap.mjs";
 
@@ -176,4 +177,17 @@ test("direct S3 download verifies manifest and artifacts and writes a receipt", 
     JSON.parse(await readFile(result.receiptPath, "utf8")).packageId,
     packageId,
   );
+});
+
+test("calculation bundle pool never disables TLS verification for require or prefer sslmode", async () => {
+  for (const mode of ["require", "prefer", "verify-full"]) {
+    const conn = `postgresql://user:pass@example.test:5432/postgres?sslmode=${mode}`;
+    const pool = poolFor({ CONN: conn });
+    try {
+      assert.equal(pool.options.ssl, undefined);
+      assert.equal(pool.options.connectionString, conn);
+    } finally {
+      await pool.end();
+    }
+  }
 });

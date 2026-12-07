@@ -233,8 +233,8 @@ function analyzeTargetDecision(draft, conflicts) {
 function analyzeCompatibility(inputs, role, conflicts) {
   const references = inputs.map((input) => referenceDescriptor(input));
   const referenceIdentities = new Set(
-    references.map(({ flow, version, direction }) =>
-      JSON.stringify({ flow, version, direction }),
+    references.map(({ flow, version, direction, location, functionType }) =>
+      JSON.stringify({ flow, version, direction, location, functionType }),
     ),
   );
   if (referenceIdentities.size !== 1)
@@ -243,7 +243,7 @@ function analyzeCompatibility(inputs, role, conflicts) {
         id: "compatibility:reference-flow",
         category: "compatibility",
         summary:
-          "Selected Processes do not share one exact reference flow identity, version, and direction",
+          "Selected Processes do not share one exact reference flow identity, version, direction, location, and function type",
         sourceValues: references,
         options: [
           "revise-selection",
@@ -391,8 +391,12 @@ function resultLineageDescriptor(input) {
   return { input: input.key, calculationId, sourceProcess };
 }
 
+function asArray(value) {
+  return Array.isArray(value) ? value : value ? [value] : [];
+}
+
 function resultExchangeIdentities(input) {
-  return (input.document.processDataSet?.exchanges?.exchange ?? [])
+  return asArray(input.document.processDataSet?.exchanges?.exchange)
     .map((exchange) => {
       const reference = exchange.referenceToFlowDataSet;
       return {
@@ -438,7 +442,7 @@ function referenceDescriptor(input) {
     process.processInformation?.quantitativeReference
       ?.referenceToReferenceFlow ?? "",
   );
-  const exchange = (process.exchanges?.exchange ?? []).find(
+  const exchange = asArray(process.exchanges?.exchange).find(
     (item) => String(item?.["@dataSetInternalID"]) === referenceId,
   );
   const amount = Number(exchange?.resultingAmount ?? exchange?.meanAmount);
@@ -458,6 +462,8 @@ function referenceDescriptor(input) {
     flow: exchange.referenceToFlowDataSet["@refObjectId"],
     version: exchange.referenceToFlowDataSet["@version"],
     direction: exchange.exchangeDirection,
+    location: exchange.location ?? null,
+    functionType: exchange.functionType ?? null,
     amount,
   };
 }
@@ -866,4 +872,4 @@ function conflict(value) {
   };
 }
 
-export { FAMILY_PATHS, referenceDescriptor };
+export { FAMILY_PATHS, asArray, referenceDescriptor };

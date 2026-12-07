@@ -14,6 +14,7 @@ import {
   configureReleaseCli,
   attachReleaseConfiguration,
 } from "../lib/cli-configuration.mjs";
+import { settingsForCommand } from "../lib/settings.mjs";
 import { fileURLToPath } from "node:url";
 const id = "00000000-0000-4000-8000-000000000140";
 const token = (extra = {}) =>
@@ -331,4 +332,84 @@ test("doctor requires explicit login opt-in and returns exact non-secret continu
     ),
     { code: "final_environment_arguments_invalid" },
   );
+});
+
+test("legacy publication and projection commands load TIANGONG_LCA_API_KEY from .env while final commands stay opt-in", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "pub-settings-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const file = path.join(root, ".env");
+  await writeFile(
+    file,
+    Object.entries(env)
+      .map(([k, v]) => `${k}=${v}`)
+      .join("\n"),
+  );
+  const legacyActorCommands = [
+    ["target", "inspect"],
+    ["result-process", "prepare"],
+    ["result-process", "execute"],
+    ["result-process", "verify"],
+    ["publish", "execute"],
+    ["readback", "verify"],
+    ["projection", "package-plan"],
+    ["projection", "package-publish"],
+    ["projection", "prepare"],
+    ["projection", "finalize"],
+    ["projection", "verify"],
+    ["projection", "revoke"],
+  ];
+  for (const argv of legacyActorCommands) {
+    assert.ok(
+      settingsForCommand("publication", argv).includes("TIANGONG_LCA_API_KEY"),
+      `${argv.join(" ")} must allow TIANGONG_LCA_API_KEY from .env`,
+    );
+    const loaded = {};
+    await configureReleaseCli("publication", [...argv, "--config-env", file], {
+      env: loaded,
+      defaultFile: false,
+    });
+    assert.equal(loaded.TIANGONG_LCA_API_KEY, apiKey);
+    assert.equal(
+      loaded.TIANGONG_LCA_API_BASE_URL,
+      env.TIANGONG_LCA_API_BASE_URL,
+    );
+  }
+  const explicitToken = token();
+  const precedenceEnv = { TIANGONG_LCA_ACCESS_TOKEN: explicitToken };
+  await configureReleaseCli(
+    "publication",
+    ["target", "inspect", "--config-env", file],
+    { env: precedenceEnv, defaultFile: false },
+  );
+  assert.equal(
+    await resolveActorAccessToken({
+      env: precedenceEnv,
+      fetchImpl() {
+        assert.fail("explicit token must win over .env API key");
+      },
+    }),
+    explicitToken,
+  );
+  for (const argv of [
+    ["result-publication", "status"],
+    ["result-readiness", "inspect"],
+  ]) {
+    assert.equal(
+      settingsForCommand("publication", argv).includes("TIANGONG_LCA_API_KEY"),
+      false,
+    );
+    assert.equal(
+      settingsForCommand("publication", [
+        ...argv,
+        "--bootstrap-session",
+      ]).includes("TIANGONG_LCA_API_KEY"),
+      true,
+    );
+  }
+  for (const argv of [
+    ["plan", "prepare"],
+    ["payload", "materialize"],
+    ["approval", "create"],
+  ])
+    assert.deepEqual(settingsForCommand("publication", argv), []);
 });

@@ -12,8 +12,8 @@ whenToUpdate:
   - 当 intake、package、candidate qualification、scope refinement 或 Candidate 后继路径变化时
 checkPaths:
   - workflows/release-candidate/**
-lastReviewedAt: 2026-11-19
-lastReviewedCommit: da0813a6bbde0ccf996392f577b937974edc0d20
+lastReviewedAt: 2026-12-07
+lastReviewedCommit: b7e411918723e4a0a89077ecf7b6f0bd52b346a3
 lastReviewedNote: "Release #147: reviewed pg 8.23.1 and pg-query-stream 4.17.1 adoption, complete lock graph and formatting equivalence; exact toolchain, full validation, scoped database access, immutable candidates and publication authority remain unchanged."
 related:
   - README.md

@@ -19,6 +19,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { analyzeTransformation } from "../lib/analysis.mjs";
 import { executeTransformation } from "../lib/execute.mjs";
+import { aggregateProcesses } from "../lib/process-aggregation.mjs";
 import { verifyDerivedResultHandoff } from "../lib/handoff.mjs";
 import { materializeDerivedResult } from "../../result-materialization/lib/derived-result.mjs";
 import { freezeTransformation } from "../lib/freeze.mjs";
@@ -518,6 +519,156 @@ test("CLI emits bounded needs_decision JSON and a semantic reply template", asyn
   assert.equal("conflicts" in payload, false);
 });
 
+test("reference exchange location or functionType mismatch is caught at inspect and rejected by execution", async (t) => {
+  const fixture = await createFixture({ mismatchedReferenceLocation: true });
+  t.after(() => rm(fixture.root, { recursive: true, force: true }));
+  const draftFile = path.join(fixture.root, "ref-location-draft.json");
+  await writeFile(
+    draftFile,
+    canonicalJson(
+      draft({
+        operationType: UNIT_OPERATION,
+        decisions: resolvedDecisions({
+          includeTargetDecision: true,
+          operationType: UNIT_OPERATION,
+        }),
+      }),
+    ),
+  );
+  const inspection = await analyzeTransformation({
+    candidateDir: fixture.candidate,
+    dslFile: draftFile,
+    outDir: path.join(fixture.root, "ref-location-analysis"),
+  });
+  assert.equal(inspection.analysis.status, "needs_decision");
+  assert.equal(
+    inspection.analysis.operation.compatibility.referenceFlowCompatible,
+    false,
+  );
+  assert.ok(
+    inspection.analysis.unresolvedConflictIds.includes(
+      "compatibility:reference-flow",
+    ),
+  );
+  const frozen = await freezeTransformation({
+    candidateDir: fixture.candidate,
+    dslFile: draftFile,
+    analysisDir: inspection.path,
+    outDir: path.join(fixture.root, "ref-location-frozen"),
+  });
+  assert.equal(frozen.status, "needs_decision");
+
+  const docA = processDocument({
+    uuid: INPUTS[0],
+    location: "CN-BJ",
+    refAmount: 1,
+    inputAmount: 2,
+    annual: "100 kg/year",
+  });
+  const docB = processDocument({
+    uuid: INPUTS[1],
+    location: "CN-SH",
+    refAmount: 1,
+    inputAmount: 2,
+    annual: "100 kg/year",
+  });
+  docA.processDataSet.exchanges.exchange[1].location = "CN-BJ";
+  docB.processDataSet.exchanges.exchange[1].location = "CN-SH";
+  assert.throws(
+    () =>
+      aggregateProcesses({
+        inputs: [
+          { key: key(INPUTS[0]), document: docA },
+          { key: key(INPUTS[1]), document: docB },
+        ],
+        frozenSpec: {
+          policies: {
+            prototypeInput: key(INPUTS[0]),
+            exchangeMetadata: {
+              base: "take-from-prototype-then-input-order",
+              dataSources: "union-deduplicate",
+              comments: "replace-with-lineage",
+              uncertainty: "reset",
+              allocations: "reset",
+            },
+          },
+          operation: {
+            weighting: {
+              mode: "explicit",
+              values: [
+                { input: key(INPUTS[0]), normalized: 0.5 },
+                { input: key(INPUTS[1]), normalized: 0.5 },
+              ],
+            },
+          },
+          resolvedFields: {
+            annualVolumeDecision: { strategy: "drop" },
+          },
+          output: {
+            identity: {
+              uuid: OUTPUT,
+              version: VERSION,
+              uri: `https://example.test/${OUTPUT}/${VERSION}`,
+            },
+            generatedAt: "2026-08-26T00:00:00.000Z",
+          },
+        },
+        frozenSpecSha256: "a".repeat(64),
+      }),
+    ({ code }) => code === "process_reference_group_mismatch",
+  );
+});
+
+test("single-object exchange and single-object referenceToDataSource aggregate without TypeError", async (t) => {
+  const fixture = await createFixture({ singleExchange: true });
+  t.after(() => rm(fixture.root, { recursive: true, force: true }));
+  const draftFile = path.join(fixture.root, "single-exchange-draft.json");
+  await writeFile(
+    draftFile,
+    canonicalJson(
+      draft({
+        operationType: UNIT_OPERATION,
+        decisions: resolvedDecisions({
+          includeTargetDecision: true,
+          operationType: UNIT_OPERATION,
+        }),
+      }),
+    ),
+  );
+  const inspection = await analyzeTransformation({
+    candidateDir: fixture.candidate,
+    dslFile: draftFile,
+    outDir: path.join(fixture.root, "single-exchange-analysis"),
+  });
+  assert.equal(inspection.analysis.status, "ready");
+  const frozen = await freezeTransformation({
+    candidateDir: fixture.candidate,
+    dslFile: draftFile,
+    analysisDir: inspection.path,
+    outDir: path.join(fixture.root, "single-exchange-frozen"),
+  });
+  assert.equal(frozen.status, "frozen");
+  const execution = await executeTransformation({
+    candidateDir: fixture.candidate,
+    specDir: frozen.path,
+    outDir: path.join(fixture.root, "single-exchange-execution"),
+  });
+  assert.equal(execution.receipt.validation.outcome, "passed");
+  const outputProcess = JSON.parse(
+    await readFile(
+      path.join(execution.path, "canonical-datasets", execution.dataset.path),
+      "utf8",
+    ),
+  ).processDataSet;
+  assert.equal(outputProcess.exchanges.exchange.length, 1);
+  assert.equal(Number(outputProcess.exchanges.exchange[0].resultingAmount), 1);
+  assert.equal(
+    outputProcess.exchanges.exchange[0].referencesToDataSource
+      .referenceToDataSource.length,
+    1,
+  );
+});
+
 function draft({
   weighting = null,
   decisions = [],
@@ -624,6 +775,8 @@ function resolvedDecisions({
 async function createFixture({
   mismatchedResultMethod = false,
   completeResults = false,
+  mismatchedReferenceLocation = false,
+  singleExchange = false,
 } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "transformation-v0-"));
   const candidate = path.join(root, "candidate");
@@ -655,6 +808,24 @@ async function createFixture({
       annual: "9999 missing-data-sentinel/year",
     }),
   ];
+  if (mismatchedReferenceLocation) {
+    unitDocuments[0].processDataSet.exchanges.exchange[1].location = "CN-BJ";
+    unitDocuments[1].processDataSet.exchanges.exchange[1].location = "CN-SH";
+  }
+  if (singleExchange) {
+    const sharedSource = {
+      "@type": "source data set",
+      "@refObjectId": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+      "@version": VERSION,
+    };
+    for (const document of unitDocuments) {
+      const refExchange = document.processDataSet.exchanges.exchange[1];
+      refExchange.referencesToDataSource = {
+        referenceToDataSource: sharedSource,
+      };
+      document.processDataSet.exchanges = { exchange: refExchange };
+    }
+  }
   const entries = [];
   for (const [index, document] of unitDocuments.entries()) {
     const file = `${INPUTS[index]}_${VERSION}.json`;

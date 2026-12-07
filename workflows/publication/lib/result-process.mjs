@@ -192,6 +192,14 @@ export async function prepareResultProcessPublication({
     await loadResultProcessOperations({ approvalDir, payloadDir });
   const runtime = await resolvePublicationRuntime({ env, fetchImpl });
   assertAttestingActor({ approval, runtime });
+  if (
+    runtime.targetEndpointFingerprint !==
+    evidence.snapshot.targetEndpointFingerprint
+  )
+    fail(
+      "result_process_preparation_target_mismatch",
+      "Result Process preparation target must match the approved target snapshot",
+    );
   for (const operation of operations) {
     const remote = await invokeResultProcessPrepare({
       runtime,
@@ -844,6 +852,19 @@ export async function executeResultProcessPublication({
     operationSetHash: preparation.operationSetHash,
     actorUserId: preparation.actorUserId,
   };
+  const preparationPath = path.join(target, "result-process-preparation.json");
+  try {
+    await access(preparationPath);
+    const { value: existingPreparation } = await readJson(preparationPath);
+    if (hashJson(existingPreparation) !== preparationSha256)
+      fail(
+        "result_process_execution_resume_mismatch",
+        "Existing Result Process execution directory belongs to a different preparation",
+      );
+  } catch (error) {
+    if (error?.code !== "ENOENT") throw error;
+    await writeCanonical(preparationPath, preparation);
+  }
   const intentPath = path.join(target, "result-process-execution-intent.json");
   try {
     await access(intentPath);
@@ -856,10 +877,6 @@ export async function executeResultProcessPublication({
   } catch (error) {
     if (error?.code !== "ENOENT") throw error;
     await writeCanonical(intentPath, intent);
-    await writeCanonical(
-      path.join(target, "result-process-preparation.json"),
-      preparation,
-    );
   }
 
   const receiptPath = path.join(
@@ -1119,6 +1136,13 @@ export async function verifyResultProcessReadback({
       "result_process_readback_actor_mismatch",
       "Readback actor must be the actor that performed the publication",
       { expected: executionReceipt.actorUserId },
+    );
+  if (
+    runtime.targetEndpointFingerprint !== preparation.targetEndpointFingerprint
+  )
+    fail(
+      "result_process_readback_target_mismatch",
+      "Readback target must match the approved target snapshot",
     );
   const datasetByKey = new Map(
     payload.datasets.map((dataset) => [dataset.key, dataset]),

@@ -13,8 +13,8 @@ whenToUpdate:
   - 当 Publication 的范围、状态、授权、写入、恢复或回读规则变化时
 checkPaths:
   - workflows/publication/**
-lastReviewedAt: 2026-11-25
-lastReviewedCommit: 614fc9316adb4b4d51f5d7dce34d2ee2b5906a04
+lastReviewedAt: 2026-12-07
+lastReviewedCommit: b7e411918723e4a0a89077ecf7b6f0bd52b346a3
 lastReviewedNote: "Release #144 reviewed stable archive download RPC coverage, both 7z byte/hash readbacks and the isolated fixture."
 related:
   - README.md

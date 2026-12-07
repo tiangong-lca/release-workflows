@@ -42,6 +42,10 @@ export async function verifyPublicationReadback({
     path.join(executionRoot, "publication-approval.json"),
     "publication_approval_missing",
   );
+  const { value: snapshot } = await readJson(
+    path.join(executionRoot, "publication-target-snapshot.json"),
+    "publication_target_snapshot_missing",
+  );
   if (
     executionReceipt.schemaVersion !==
       "tiangong.release.publication-execution-receipt.v2" ||
@@ -88,6 +92,17 @@ export async function verifyPublicationReadback({
     "publication_readback_approval_hash_mismatch",
     "Publication approval",
   );
+  verifyJsonHash(
+    snapshot,
+    approval.targetSnapshotSha256,
+    "publication_readback_snapshot_hash_mismatch",
+    "Publication target snapshot",
+  );
+  if (executablePlan.targetSnapshotSha256 !== approval.targetSnapshotSha256)
+    fail(
+      "publication_readback_snapshot_hash_mismatch",
+      "Publication target snapshot hash does not match executable plan",
+    );
   const payload = await loadVerifiedPayload(
     payloadDir,
     executionReceipt.payloadManifestSha256,
@@ -144,6 +159,15 @@ export async function verifyPublicationReadback({
       })
     : null;
   const runtime = await resolvePublicationRuntime({ env, fetchImpl });
+  if (
+    typeof snapshot.targetEndpointFingerprint !== "string" ||
+    !snapshot.targetEndpointFingerprint ||
+    runtime.targetEndpointFingerprint !== snapshot.targetEndpointFingerprint
+  )
+    fail(
+      "publication_readback_target_mismatch",
+      "Readback target must match the approved target snapshot",
+    );
   const rows = [];
   const failures = [];
   for (const dataset of payload.datasets) {

@@ -13,6 +13,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { rootCertificates } from "node:tls";
 import { gzipSync } from "node:zlib";
 import { canonicalJson, hashJson, sha256Bytes } from "../lib/common.mjs";
 import {
@@ -21,6 +22,7 @@ import {
 } from "../lib/exclusion-impact.mjs";
 import { buildExclusionReviewWorkbookModel } from "../lib/exclusion-review-workbook.mjs";
 import {
+  createPool,
   inspectFlowCache,
   refreshFlowCache,
   runRemoteFlowCacheExport,
@@ -694,6 +696,189 @@ test("remote transport keeps credentials on SSH stdin and applies bounded SSH op
   assert.ok(calls.every(({ args }) => !args.join(" ").includes(secret)));
   const execution = calls.find(({ args }) => args.includes("python3"));
   assert.match(execution.options.input, new RegExp(secret));
+});
+
+test("remote flow cache rejects SSH option-injection hosts, uses -- terminators, and forwards CA PEM over stdin", async (t) => {
+  for (const badHost of ["-oProxyCommand=id", "-F/tmp/evil", "--help"]) {
+    await assert.rejects(
+      runRemoteFlowCacheExport({
+        remoteHost: badHost,
+        env: {
+          CONN: "postgresql://postgres.project:secret@pooler.example/postgres",
+          S3_ENDPOINT: "https://project.storage.supabase.co/storage/v1/s3",
+          S3_REGION: "us-east-1",
+          S3_BUCKET: "cache",
+          S3_ACCESS_KEY_ID: "access",
+          S3_SECRET_ACCESS_KEY: "secret",
+        },
+        spawnCommand: async () => {
+          throw new Error("must not invoke ssh/scp for invalid host");
+        },
+      }),
+      ({ code }) => code === "flow_cache_remote_host_invalid",
+    );
+  }
+  const dir = await mkdtemp(path.join(os.tmpdir(), "flow-cache-ca-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const caPath = path.join(dir, "ca.pem");
+  await writeFile(caPath, rootCertificates[0]);
+  const calls = [];
+  await runRemoteFlowCacheExport({
+    remoteHost: "worker-cache-host",
+    env: {
+      CONN: `postgresql://postgres.project:secret@pooler.example/postgres?sslmode=verify-full&sslrootcert=${encodeURIComponent(caPath)}`,
+      RELEASE_DATABASE_CA_FILE: caPath,
+      S3_ENDPOINT: "https://project.storage.supabase.co/storage/v1/s3",
+      S3_REGION: "us-east-1",
+      S3_BUCKET: "cache",
+      S3_ACCESS_KEY_ID: "access",
+      S3_SECRET_ACCESS_KEY: "secret",
+    },
+    spawnCommand: async (command, args, options = {}) => {
+      calls.push({ command, args, options });
+      if (args.some((value) => value.includes("mktemp")))
+        return {
+          code: 0,
+          stdout: "/tmp/tiangong-release-flow-cache.abcdefgh\n",
+          stderr: "",
+        };
+      if (args.includes("python3"))
+        return { code: 0, stdout: JSON.stringify({ ok: true }), stderr: "" };
+      return { code: 0, stdout: "", stderr: "" };
+    },
+  });
+  for (const call of calls) {
+    const terminatorIndex = call.args.indexOf("--");
+    assert.ok(terminatorIndex >= 0, `${call.command} must include --`);
+    assert.ok(
+      Number.isInteger(call.options.timeoutMs) && call.options.timeoutMs > 0,
+      `${call.command} must pass a bounded timeoutMs`,
+    );
+    assert.ok(
+      !call.args.join(" ").includes("BEGIN CERTIFICATE"),
+      "CA PEM must not be passed in argv",
+    );
+  }
+  const execution = calls.find(({ args }) => args.includes("python3"));
+  const sent = JSON.parse(execution.options.input);
+  assert.equal(sent.databaseCaPem, rootCertificates[0]);
+  assert.equal(
+    new URL(sent.connectionString).searchParams.get("sslrootcert"),
+    null,
+  );
+});
+
+test("remote flow cache downloads and deletes disallow redirects and supply an AbortSignal", async (t) => {
+  const parent = await mkdtemp(path.join(os.tmpdir(), "flow-cache-fetch-"));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const document = {
+    flowDataSet: {
+      modellingAndValidation: {
+        LCIMethod: { typeOfDataSet: "Elementary flow" },
+      },
+    },
+  };
+  const artifact = Buffer.from(
+    `${JSON.stringify({ datasetType: "flow", uuid: FLOW_ID, version: VERSION, document })}\n`,
+  );
+  const compressed = gzipSync(artifact);
+  const observedOptions = [];
+  await refreshFlowCache({
+    cacheDir: path.join(parent, "cache"),
+    env: { RELEASE_FLOW_CACHE_REMOTE_HOST: "worker-cache-host" },
+    remoteExporter: async () => ({
+      schemaVersion: "tiangong.release.elementary-flow-cache-transfer.v1",
+      databaseWatermark: { publishedCount: 1, maxModifiedAt: null },
+      artifactSha256: sha256Bytes(artifact),
+      artifactByteSize: artifact.byteLength,
+      recordCount: 1,
+      compressedSha256: sha256Bytes(compressed),
+      compressedByteSize: compressed.byteLength,
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 60 * 60 * 1_000).toISOString(),
+      downloadUrl: "https://storage.example/cache?download",
+      deleteUrl: "https://storage.example/cache?delete",
+    }),
+    fetchImpl: async (_url, options = {}) => {
+      observedOptions.push(options);
+      return options.method === "DELETE"
+        ? new Response(null, { status: 204 })
+        : new Response(compressed, { status: 200 });
+    },
+  });
+  assert.equal(observedOptions.length, 2);
+  for (const options of observedOptions) {
+    assert.equal(options.redirect, "error");
+    assert.ok(options.signal instanceof AbortSignal);
+  }
+});
+
+test("remote exporter python script writes databaseCaPem to PGSSLROOTCERT and surfaces redacted psql stderr", async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "flow-cache-py-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const fakeBin = path.join(dir, "bin");
+  await mkdir(fakeBin);
+  const captureFile = path.join(dir, "psql-env.json");
+  const fakePsql = path.join(fakeBin, "psql");
+  await writeFile(
+    fakePsql,
+    `#!/usr/bin/env python3
+import json, os, pathlib, sys
+cert_path = os.environ.get("PGSSLROOTCERT")
+cert_text = pathlib.Path(cert_path).read_text() if cert_path and os.path.exists(cert_path) else None
+pathlib.Path(${JSON.stringify(captureFile)}).write_text(json.dumps({
+  "PGSSLMODE": os.environ.get("PGSSLMODE"),
+  "PGSSLROOTCERT": cert_path,
+  "cert_text": cert_text,
+}))
+sys.stderr.write("psql: error: SSL error: certificate verify failed for secret-db-pass\\n")
+raise SystemExit(2)
+`,
+  );
+  await chmod(fakePsql, 0o755);
+  const script = new URL(
+    "../scripts/remote-flow-cache-export.py",
+    import.meta.url,
+  );
+  const result = spawnSync("python3", [script.pathname], {
+    encoding: "utf8",
+    env: { ...process.env, PATH: `${fakeBin}:${process.env.PATH ?? ""}` },
+    input: JSON.stringify({
+      schemaVersion: "tiangong.release.elementary-flow-cache-export-request.v1",
+      connectionString:
+        "postgresql://postgres.projectref:secret-db-pass@aws-0-us-east-1.pooler.supabase.com:6543/postgres?sslmode=verify-full",
+      databaseCaPem: rootCertificates[0],
+      s3Endpoint: "https://projectref.storage.supabase.co/storage/v1/s3",
+      s3Region: "us-east-1",
+      s3Bucket: "calculation-results",
+      s3AccessKeyId: "access-key",
+      s3SecretAccessKey: "secret-s3-key",
+      objectPrefix: "_temporary/release/elementary-flow-cache",
+    }),
+  });
+  assert.equal(result.status, 1);
+  const captured = JSON.parse(await readFile(captureFile, "utf8"));
+  assert.equal(captured.PGSSLMODE, "verify-full");
+  assert.ok(captured.PGSSLROOTCERT);
+  assert.equal(captured.cert_text, rootCertificates[0]);
+  const error = JSON.parse(result.stderr);
+  assert.equal(error.code, "flow_cache_remote_database_export_failed");
+  assert.match(error.details.stderr ?? "", /certificate verify failed/u);
+  assert.doesNotMatch(result.stderr, /secret-db-pass/u);
+  assert.doesNotMatch(result.stderr, /secret-s3-key/u);
+});
+
+test("flow cache direct pool never disables TLS verification for require or prefer sslmode", async () => {
+  for (const mode of ["require", "prefer", "verify-full"]) {
+    const conn = `postgresql://user:pass@example.test:5432/postgres?sslmode=${mode}`;
+    const pool = createPool({ CONN: conn });
+    try {
+      assert.equal(pool.options.ssl, undefined);
+      assert.equal(pool.options.connectionString, conn);
+    } finally {
+      await pool.end();
+    }
+  }
 });
 
 test("package build assembles local closure and delegates four-package build", async () => {
