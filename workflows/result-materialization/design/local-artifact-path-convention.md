@@ -17,8 +17,8 @@ checkPaths:
   - workflows/calculation/**
   - workflows/result-materialization/**
 lastReviewedAt: 2026-12-07
-lastReviewedCommit: b7e411918723e4a0a89077ecf7b6f0bd52b346a3
-lastReviewedNote: "Release #135: reviewed Environment workflow ownership, shared scoped configuration, diagnostic/local setup boundaries and unchanged business artifact/authorization semantics."
+lastReviewedCommit: 0c20196100425d34081bb0d4021c569a5ff07c10
+lastReviewedNote: "Release #173: reviewed cross-platform detached Node job runner, SIGTERM cancel-race guard, and unchanged content-addressed artifact path and verified-reuse contract."
 related:
   - ../README.md
   - ../AGENTS.md

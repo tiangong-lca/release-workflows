@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { open, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { open, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -13,12 +13,13 @@ import {
 
 const JOB_SCHEMA = "tiangong.release.materialization-job.v1";
 const STATUS_SCHEMA = "tiangong.release.materialization-job-status.v1";
-const TERMINAL_STATES = new Set([
+export const TERMINAL_JOB_STATES = new Set([
   "succeeded",
   "failed",
   "cancelled",
   "interrupted",
 ]);
+const TERMINAL_STATES = TERMINAL_JOB_STATES;
 const DEFAULT_ARTIFACT_ROOT = fileURLToPath(
   new URL("../../../.release/", import.meta.url),
 );
@@ -65,14 +66,11 @@ export async function startMaterializationJob({ artifactRoot: root, request }) {
   let child;
   try {
     child = spawn(
-      "nohup",
-      [
-        process.execPath,
-        fileURLToPath(new URL("../job-runner.mjs", import.meta.url)),
-        jobDir,
-      ],
+      process.execPath,
+      [fileURLToPath(new URL("../job-runner.mjs", import.meta.url)), jobDir],
       {
         detached: true,
+        windowsHide: true,
         stdio: ["ignore", log.fd, log.fd],
         env: process.env,
       },
@@ -86,7 +84,7 @@ export async function startMaterializationJob({ artifactRoot: root, request }) {
       canonicalJson({
         pid: child.pid,
         startedAt: new Date().toISOString(),
-        runner: "nohup-node.v1",
+        runner: "detached-node.v1",
         jobDir,
       }),
       { flag: "wx" },
@@ -102,7 +100,7 @@ export async function startMaterializationJob({ artifactRoot: root, request }) {
     });
     fail(
       "background_launch_failed",
-      `Unable to start nohup job: ${error.message}`,
+      `Unable to start background job: ${error.message}`,
     );
   } finally {
     await log.close();
@@ -128,8 +126,8 @@ export async function getMaterializationJob({ artifactRoot: root, jobId }) {
   let state = status.state;
   if (!TERMINAL_STATES.has(state) && !alive) {
     if (exitCode === 0) state = "succeeded";
-    else if (Number.isInteger(exitCode)) state = "failed";
     else if (state === "cancelling") state = "cancelled";
+    else if (Number.isInteger(exitCode)) state = "failed";
     else if (processRecord) state = "interrupted";
   }
   if (state !== status.state && TERMINAL_STATES.has(state)) {
@@ -226,6 +224,10 @@ export async function cancelMaterializationJob({ artifactRoot: root, jobId }) {
   };
 }
 
+export async function readOptionalJobStatus(jobDir) {
+  return readOptionalJson(path.join(jobDir, "status.json"));
+}
+
 export async function writeJobStatus(jobDir, value) {
   return writeStatus(jobDir, value);
 }
@@ -270,21 +272,67 @@ async function readOptionalExitCode(file) {
   }
 }
 
-function expectedRunnerIsAlive(pid, jobDir) {
+export function inspectProcessCommandLine(
+  pid,
+  { platform = process.platform, runCommand = spawnSync } = {},
+) {
+  if (!Number.isInteger(pid) || pid < 1) return null;
+  if (platform === "win32") {
+    const script = `(Get-CimInstance Win32_Process -Filter "ProcessId = ${pid}").CommandLine`;
+    for (const shell of ["powershell.exe", "pwsh"]) {
+      const inspected = runCommand(
+        shell,
+        ["-NoProfile", "-NonInteractive", "-Command", script],
+        {
+          encoding: "utf8",
+          windowsHide: true,
+          timeout: 5000,
+        },
+      );
+      if (inspected.error?.code === "ENOENT") continue;
+      return inspected.status === 0 ? (inspected.stdout ?? "") : null;
+    }
+    return null;
+  }
+  const inspected = runCommand(
+    "ps",
+    ["-ww", "-p", String(pid), "-o", "command="],
+    {
+      encoding: "utf8",
+      timeout: 5000,
+    },
+  );
+  return inspected.status === 0 ? (inspected.stdout ?? "") : null;
+}
+
+export function expectedRunnerIsAlive(
+  pid,
+  jobDir,
+  {
+    platform = process.platform,
+    signalProcess = process.kill,
+    runCommand = spawnSync,
+  } = {},
+) {
   if (!Number.isInteger(pid) || pid < 1) return false;
   try {
-    process.kill(pid, 0);
+    signalProcess(pid, 0);
   } catch {
     return false;
   }
-  const inspected = spawnSync("ps", ["-p", String(pid), "-o", "command="], {
-    encoding: "utf8",
+  const commandLine = inspectProcessCommandLine(pid, {
+    platform,
+    runCommand,
   });
-  return (
-    inspected.status === 0 &&
-    inspected.stdout.includes("job-runner.mjs") &&
-    inspected.stdout.includes(jobDir)
-  );
+  if (!commandLine) return false;
+  if (platform === "win32") {
+    const normalizedCommand = commandLine.toLowerCase();
+    return (
+      normalizedCommand.includes("job-runner.mjs") &&
+      normalizedCommand.includes(jobDir.toLowerCase())
+    );
+  }
+  return commandLine.includes("job-runner.mjs") && commandLine.includes(jobDir);
 }
 
 async function writeStatus(jobDir, value) {
@@ -298,7 +346,12 @@ async function writeStatus(jobDir, value) {
     canonicalJson({ schemaVersion: STATUS_SCHEMA, ...value }),
     { flag: "wx" },
   );
-  await rename(temporary, target);
+  try {
+    await rename(temporary, target);
+  } catch (error) {
+    await rm(temporary, { force: true }).catch(() => {});
+    throw error;
+  }
 }
 
 function nextActions(job, state, rootPath) {

@@ -14,8 +14,8 @@ whenToUpdate:
 checkPaths:
   - workflows/dataset-transformation/**
 lastReviewedAt: 2026-12-07
-lastReviewedCommit: b7e411918723e4a0a89077ecf7b6f0bd52b346a3
-lastReviewedNote: "Release #135: reviewed Environment workflow ownership, shared scoped configuration, diagnostic/local setup boundaries and unchanged business artifact/authorization semantics."
+lastReviewedCommit: 0c20196100425d34081bb0d4021c569a5ff07c10
+lastReviewedNote: "Release #173: reviewed unified NFC canonical JSON/hashJson parity and single-exchange/LifeCycleModel golden tests; DSL operations, validation, and handoff contracts remain unchanged."
 related:
   - AGENTS.md
   - dsl-v0.md

@@ -17,7 +17,7 @@ import {
   assertNoContentCollision,
   hashJson,
   indexPreviousResultVariants,
-  resolveVersion,
+  resolveExactSourceVariantVersions,
   versionSignificantHash,
 } from "./versioning.mjs";
 
@@ -33,7 +33,9 @@ export async function materializeResults({
   onProgress,
   context: suppliedContext,
   concurrency = 2,
+  signal,
 }) {
+  throwIfAborted(signal);
   if (firstGeneration === Boolean(previousManifestPath)) {
     fail(
       "version_history_choice_required",
@@ -74,6 +76,7 @@ export async function materializeResults({
   });
   const drafts = [];
   for (const [index, axis] of axes.entries()) {
+    throwIfAborted(signal);
     const provisional = renderResultProcess(
       context,
       axis,
@@ -123,6 +126,7 @@ export async function materializeResults({
       drafts,
       concurrency,
       async ({ axis }) => {
+        throwIfAborted(signal);
         const { historical, ...resolution } = resolutions.get(
           axis.processIndex,
         );
@@ -247,7 +251,7 @@ export function resultHashes(result) {
     quantitativeReference: data.processInformation.quantitativeReference,
     typeOfDataSet:
       data.modellingAndValidation.LCIMethodAndAllocation.typeOfDataSet,
-    exchanges: data.exchanges.exchange.map((exchange) => ({
+    exchanges: asArray(data.exchanges?.exchange).map((exchange) => ({
       flow: {
         uuid: exchange.referenceToFlowDataSet["@refObjectId"].toLowerCase(),
         version: exchange.referenceToFlowDataSet["@version"],
@@ -256,7 +260,7 @@ export function resultHashes(result) {
       location: exchange.location ?? null,
       meanAmount: exchange.meanAmount,
     })),
-    lciaResults: (data.LCIAResults?.LCIAResult ?? []).map((item) => ({
+    lciaResults: asArray(data.LCIAResults?.LCIAResult).map((item) => ({
       method: {
         uuid: item.referenceToLCIAMethodDataSet["@refObjectId"].toLowerCase(),
         version: item.referenceToLCIAMethodDataSet["@version"],
@@ -272,75 +276,10 @@ export function resultHashes(result) {
 }
 
 export function resolveResultVariantVersions(drafts, previous) {
-  const grouped = new Map();
-  for (const draft of drafts) {
-    const key = `process:${draft.provisional.uuid}`;
-    const variants = grouped.get(key) ?? [];
-    variants.push(draft);
-    grouped.set(key, variants);
-  }
-  const result = new Map();
-  for (const [lineageKey, variants] of grouped) {
-    variants.sort(
-      (left, right) =>
-        compareIdentity(
-          left.provisional.sourceProcess,
-          right.provisional.sourceProcess,
-        ) || left.axis.processIndex - right.axis.processIndex,
-    );
-    const occupied = new Map(
-      (previous.byLineage.get(lineageKey) ?? []).map((dataset) => [
-        dataset.version,
-        exactSourceVariantKey(lineageKey, dataset.sourceProcess),
-      ]),
-    );
-    const currentSources = new Set();
-    for (const draft of variants) {
-      const sourceKey = exactSourceVariantKey(
-        lineageKey,
-        draft.provisional.sourceProcess,
-      );
-      if (currentSources.has(sourceKey)) {
-        fail(
-          "result_source_variant_duplicate",
-          `Calculation contains the same exact Result source variant more than once: ${sourceKey}`,
-        );
-      }
-      currentSources.add(sourceKey);
-      const historical = previous.bySource.get(sourceKey);
-      let resolution = resolveVersion(
-        { uuid: draft.provisional.uuid, ...draft.hashes },
-        historical,
-      );
-      const owner = occupied.get(resolution.version);
-      if (owner && owner !== sourceKey) {
-        resolution = {
-          version: nextFreeMajorVersion(occupied, resolution.version),
-          change: historical ? "major" : "initial",
-        };
-      }
-      occupied.set(resolution.version, sourceKey);
-      result.set(draft.axis.processIndex, { ...resolution, historical });
-    }
-  }
-  return result;
-}
-
-function exactSourceVariantKey(lineageKey, sourceProcess) {
-  return `${lineageKey}:${sourceProcess.id.toLowerCase()}@${sourceProcess.version}`;
-}
-
-function nextFreeMajorVersion(occupied, proposed) {
-  let major = Number(String(proposed).slice(0, 2));
-  while (major <= 99) {
-    const candidate = `${String(major).padStart(2, "0")}.00.000`;
-    if (!occupied.has(candidate)) return candidate;
-    major += 1;
-  }
-  fail(
-    "dataset_version_overflow",
-    `Cannot allocate another exact source variant after ${proposed}`,
-  );
+  return resolveExactSourceVariantVersions(drafts, previous, {
+    datasetType: "process",
+    duplicateCode: "result_source_variant_duplicate",
+  });
 }
 
 function countChanges(descriptors) {
@@ -354,4 +293,16 @@ function compareIdentity(left, right) {
   return (
     left.id.localeCompare(right.id) || left.version.localeCompare(right.version)
   );
+}
+
+function asArray(value) {
+  if (value === undefined || value === null) return [];
+  return Array.isArray(value) ? value : [value];
+}
+
+function throwIfAborted(signal) {
+  if (!signal?.aborted) return;
+  const reason = signal.reason;
+  if (reason instanceof Error) throw reason;
+  fail("job_cancelled", "Materialization job was cancelled");
 }

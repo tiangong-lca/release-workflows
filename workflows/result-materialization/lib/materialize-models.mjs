@@ -32,7 +32,9 @@ export async function materializeModels({
   context: suppliedContext,
   appendToExisting = false,
   concurrency = 2,
+  signal,
 }) {
+  throwIfAborted(signal);
   if (firstGeneration === Boolean(previousManifestPath)) {
     fail(
       "version_history_choice_required",
@@ -69,6 +71,7 @@ export async function materializeModels({
   });
   const drafts = [];
   for (const [index, axis] of axes.entries()) {
+    throwIfAborted(signal);
     const provisional = renderLifecycleModel(
       context,
       axis,
@@ -132,6 +135,7 @@ export async function materializeModels({
     drafts,
     concurrency,
     async ({ axis }) => {
+      throwIfAborted(signal);
       const { historical, ...resolution } = resolutions.get(axis.processIndex);
       const rendered = renderLifecycleModel(
         context,
@@ -333,17 +337,17 @@ function modelHashes(model) {
     sourceProcess: model.sourceProcess,
     resultingProcess: model.resultProcess,
     quantitativeReference: information.quantitativeReference,
-    processInstances: information.technology.processes.processInstance.map(
-      (instance) => ({
-        id: instance["@dataSetInternalID"],
-        multiplicationFactor: instance["@multiplicationFactor"],
-        process: {
-          uuid: instance.referenceToProcess["@refObjectId"].toLowerCase(),
-          version: instance.referenceToProcess["@version"],
-        },
-        connections: instance.connections ?? null,
-      }),
-    ),
+    processInstances: asArray(
+      information.technology.processes.processInstance,
+    ).map((instance) => ({
+      id: instance["@dataSetInternalID"],
+      multiplicationFactor: instance["@multiplicationFactor"],
+      process: {
+        uuid: instance.referenceToProcess["@refObjectId"].toLowerCase(),
+        version: instance.referenceToProcess["@version"],
+      },
+      connections: instance.connections ?? null,
+    })),
   };
   return {
     versionSignificantHash: versionSignificantHash(model.document),
@@ -363,4 +367,16 @@ function compareIdentity(left, right) {
   return (
     left.id.localeCompare(right.id) || left.version.localeCompare(right.version)
   );
+}
+
+function asArray(value) {
+  if (value === undefined || value === null) return [];
+  return Array.isArray(value) ? value : [value];
+}
+
+function throwIfAborted(signal) {
+  if (!signal?.aborted) return;
+  const reason = signal.reason;
+  if (reason instanceof Error) throw reason;
+  fail("job_cancelled", "Materialization job was cancelled");
 }

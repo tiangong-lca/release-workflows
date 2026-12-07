@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { canonicalJson, fail, sha256Bytes } from "./common.mjs";
+import { fail, sha256Bytes } from "./common.mjs";
 import canonicalize from "canonicalize";
 import { readNdjson } from "./records.mjs";
 
@@ -64,7 +64,7 @@ export function resolveReferencePivot(axis, sources) {
   const internalId = String(
     data?.processInformation?.quantitativeReference?.referenceToReferenceFlow,
   );
-  const exchanges = (data?.exchanges?.exchange ?? []).filter(
+  const exchanges = asArray(data?.exchanges?.exchange).filter(
     (exchange) => String(exchange["@dataSetInternalID"]) === internalId,
   );
   if (
@@ -218,6 +218,11 @@ export function selectAxes(context, processUuids) {
 
 export function sourceKey(datasetType, uuid, version) {
   return `${datasetType}:${uuid.toLowerCase()}:${version}`;
+}
+
+function asArray(value) {
+  if (value === undefined || value === null) return [];
+  return Array.isArray(value) ? value : [value];
 }
 
 function groupArtifacts(entries, root) {

@@ -27,7 +27,7 @@ Commands:
   intake              Verify a local Calculation Bundle v2 ZIP/directory and freeze an intake
   materialize         Generate the requested Result Process or LifecycleModel delivery
   materialize derived Verify and freeze already-processed Derived Result bytes
-  materialize start   Start the same Materialization engine as an observable nohup job
+  materialize start   Start the same Materialization engine as an observable background job
   job get             Read bounded local status for one exact background job
   job logs            Read the last 1-500 lines from one exact background job log
   job cancel          Request SIGTERM cancellation for one exact running job
@@ -64,7 +64,7 @@ const ACTION_HELP = {
   intake: `release-result-materialization intake --bundle <path> [--artifact-root <path> | --out-dir <path>] [--json]\n\nVerify a local Calculation Bundle and freeze an immutable, content-addressed intake.\n`,
   materialize: `release-result-materialization materialize --intake <path> (--processes <UUID@version,...> | --all) --output-type <result-process|lifecycle-model> --result-process-layer <lci|lci-lcia> (--first-generation | --previous-manifest <path>) [--artifact-root <path> | --out-dir <path>] [--result-version-plan <path>] [--concurrency <1-16>] [--json]\n\nRun Result Materialization in the foreground. The default output path is content-addressed and safely reusable.\n`,
   "materialize derived": `release-result-materialization materialize derived --candidate <path> --transformation <path> [--spec <path>] [--artifact-root <path> | --out-dir <path>] [--json]\n\nVerify the producer handoff and freeze exact Result bytes, without a solve or synthesized Model. Older handoffs require --spec pointing to their frozen spec.\n`,
-  "materialize start": `release-result-materialization materialize start --intake <path> (--processes <UUID@version,...> | --all) --output-type <result-process|lifecycle-model> --result-process-layer <lci|lci-lcia> (--first-generation | --previous-manifest <path>) [--artifact-root <path>] [--out-dir <path>] [--result-version-plan <path>] [--concurrency <1-16>] [--json]\n\nStart the same deterministic engine as an observable local nohup job. With explicit --out-dir, --artifact-root only relocates job records.\n`,
+  "materialize start": `release-result-materialization materialize start --intake <path> (--processes <UUID@version,...> | --all) --output-type <result-process|lifecycle-model> --result-process-layer <lci|lci-lcia> (--first-generation | --previous-manifest <path>) [--artifact-root <path>] [--out-dir <path>] [--result-version-plan <path>] [--concurrency <1-16>] [--json]\n\nStart the same deterministic engine as an observable local background job. With explicit --out-dir, --artifact-root only relocates job records.\n`,
   "job get": `release-result-materialization job get --job-id <uuid> [--artifact-root <path>] [--json]\n\nRead bounded status, progress, resources, throughput, and ETA for one job.\n`,
   "job logs": `release-result-materialization job logs --job-id <uuid> [--tail <1-500>] [--artifact-root <path>] [--json]\n\nRead a bounded tail of one job's structured local log.\n`,
   "job cancel": `release-result-materialization job cancel --job-id <uuid> [--artifact-root <path>] [--json]\n\nRequest cancellation after verifying the exact runner identity.\n`,
