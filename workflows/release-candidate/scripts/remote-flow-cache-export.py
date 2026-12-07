@@ -9,15 +9,20 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import uuid
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qsl, unquote, urlparse
 
 TRANSFER_SCHEMA = "tiangong.release.elementary-flow-cache-transfer.v1"
 REQUEST_SCHEMA = "tiangong.release.elementary-flow-cache-export-request.v1"
+MAX_CA_BYTES = 131_072
+MAX_STDERR_BYTES = 2_048
+MAX_DIAGNOSTIC_CHARS = 512
 
 
 class ProtocolError(Exception):
@@ -114,12 +119,27 @@ def export_snapshot(config: dict, destination: Path) -> dict:
             "PGCONNECT_TIMEOUT": "10",
         }
     )
-    query_parameters = dict(
-        item.split("=", 1) if "=" in item else (item, "")
-        for item in parsed.query.split("&")
-        if item
-    )
-    if query_parameters.get("sslmode"):
+    query_parameters = dict(parse_qsl(parsed.query, keep_blank_values=True))
+    database_ca_pem = config.get("databaseCaPem")
+    if database_ca_pem is not None:
+        if (
+            not isinstance(database_ca_pem, str)
+            or not database_ca_pem.strip()
+            or len(database_ca_pem.encode("utf-8")) > MAX_CA_BYTES
+            or "-----BEGIN CERTIFICATE-----" not in database_ca_pem
+        ):
+            raise ProtocolError(
+                "flow_cache_remote_configuration_invalid",
+                "Database CA certificate is invalid",
+                {"field": "databaseCaPem"},
+            )
+        ca_path = destination.parent / "database-ca.pem"
+        ca_fd = os.open(ca_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(ca_fd, "w", encoding="utf-8") as ca_handle:
+            ca_handle.write(database_ca_pem)
+        pg_environment["PGSSLROOTCERT"] = str(ca_path)
+        pg_environment["PGSSLMODE"] = "verify-full"
+    elif query_parameters.get("sslmode"):
         pg_environment["PGSSLMODE"] = query_parameters["sslmode"]
     sql = """
         begin transaction isolation level repeatable read read only;
@@ -159,10 +179,27 @@ def export_snapshot(config: dict, destination: Path) -> dict:
         env=pg_environment,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
         text=True,
         encoding="utf-8",
+        errors="replace",
     )
+    stderr_chunks: list[str] = []
+
+    def drain_stderr() -> None:
+        assert process.stderr is not None
+        captured = 0
+        while True:
+            chunk = process.stderr.read(1024)
+            if not chunk:
+                break
+            if captured < MAX_STDERR_BYTES:
+                piece = chunk[: MAX_STDERR_BYTES - captured]
+                stderr_chunks.append(piece)
+                captured += len(piece)
+
+    stderr_thread = threading.Thread(target=drain_stderr, daemon=True)
+    stderr_thread.start()
     try:
         assert process.stdout is not None
         with destination.open("wb") as raw:
@@ -197,11 +234,16 @@ def export_snapshot(config: dict, destination: Path) -> dict:
                             "Database export returned an unknown envelope",
                         )
         process.wait()
+        stderr_thread.join(timeout=2)
         if process.returncode != 0:
+            diagnostic = sanitize_stderr("".join(stderr_chunks), config, parsed)
+            details = {"exitCode": process.returncode}
+            if diagnostic:
+                details["stderr"] = diagnostic
             raise ProtocolError(
                 "flow_cache_remote_database_export_failed",
                 "Remote psql snapshot export failed",
-                {"exitCode": process.returncode},
+                details,
             )
         if watermark is None:
             raise ProtocolError(
@@ -212,6 +254,7 @@ def export_snapshot(config: dict, destination: Path) -> dict:
         if process.poll() is None:
             process.terminate()
             process.wait(timeout=5)
+        stderr_thread.join(timeout=2)
         raise
 
     compressed_hash = hashlib.sha256()
@@ -229,6 +272,27 @@ def export_snapshot(config: dict, destination: Path) -> dict:
         "compressedSha256": compressed_hash.hexdigest(),
         "compressedByteSize": destination.stat().st_size,
     }
+
+
+def sanitize_stderr(text: str, config: dict, parsed) -> str:
+    cleaned = text
+    secrets = [
+        parsed.password or "",
+        unquote(parsed.password or ""),
+        config.get("connectionString") or "",
+        config.get("s3AccessKeyId") or "",
+        config.get("s3SecretAccessKey") or "",
+        config.get("s3SessionToken") or "",
+        config.get("databaseCaPem") or "",
+    ]
+    for secret in secrets:
+        if isinstance(secret, str) and secret:
+            cleaned = cleaned.replace(secret, "[REDACTED]")
+    cleaned = re.sub(r"postgres(?:ql)?://\S+", "[REDACTED]", cleaned, flags=re.IGNORECASE)
+    cleaned = " ".join(cleaned.split())
+    if len(cleaned) > MAX_DIAGNOSTIC_CHARS:
+        return cleaned[: MAX_DIAGNOSTIC_CHARS - 3] + "..."
+    return cleaned
 
 
 def upload_transfer(config: dict, source: Path, evidence: dict) -> dict:

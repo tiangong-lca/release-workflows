@@ -12,8 +12,8 @@ whenToUpdate:
   - 当 Calculation 的入口、用户决定、远程能力或产物变化时
 checkPaths:
   - workflows/calculation/**
-lastReviewedAt: 2026-11-25
-lastReviewedCommit: 614fc9316adb4b4d51f5d7dce34d2ee2b5906a04
+lastReviewedAt: 2026-12-07
+lastReviewedCommit: b7e411918723e4a0a89077ecf7b6f0bd52b346a3
 lastReviewedNote: "Release #147: reviewed pg 8.23.1 and pg-query-stream 4.17.1 adoption, complete lock graph and formatting equivalence; exact toolchain, full validation, scoped database access, immutable candidates and publication authority remain unchanged."
 related:
   - AGENTS.md

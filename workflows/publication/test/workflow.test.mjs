@@ -1,5 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import {
+  mkdtemp,
+  mkdir,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -7,6 +14,7 @@ import { createPublicationApproval } from "../lib/approval.mjs";
 import { canonicalJson, hashJson, sha256Bytes } from "../lib/common.mjs";
 import { executePublication } from "../lib/execution.mjs";
 import { inspectPublicationTarget } from "../lib/inspection.mjs";
+import { writeCanonical } from "../lib/io.mjs";
 import { verifyPublicationReadback } from "../lib/readback.mjs";
 
 const ACTOR = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -224,6 +232,169 @@ test("Publication resumes after a partial remote failure without recreating comp
   assert.deepEqual(
     resumed.receipt.completedKeys,
     fixture.datasets.map(({ key }) => key),
+  );
+});
+
+test("Publication independent readback rejects mismatched target environment fingerprint and snapshot drift", async (t) => {
+  const fixture = await createWorkflowFixture();
+  t.after(() => rm(fixture.root, { recursive: true, force: true }));
+  const remote = createRemote([]);
+  const inspection = await inspectPublicationTarget({
+    planDir: fixture.planDir,
+    payloadDir: fixture.payloadDir,
+    outDir: path.join(fixture.root, "inspection"),
+    env: ENV,
+    fetchImpl: remote.fetch,
+    now: () => new Date("2026-08-25T00:00:00.000Z"),
+  });
+  const approval = await createPublicationApproval({
+    inspectionDir: inspection.path,
+    outDir: path.join(fixture.root, "approval"),
+    confirmPlanSha256: inspection.executablePlanSha256,
+    approvedBy: "manager",
+    expiresAt: "2026-08-25T02:00:00.000Z",
+    now: () => new Date("2026-08-25T00:01:00.000Z"),
+  });
+  const execution = await executePublication({
+    approvalDir: approval.path,
+    payloadDir: fixture.payloadDir,
+    outDir: path.join(fixture.root, "execution"),
+    env: ENV,
+    fetchImpl: remote.fetch,
+    now: sequenceClock("2026-08-25T00:02:00.000Z"),
+  });
+  let wrongEnvQueries = 0;
+  await assert.rejects(
+    verifyPublicationReadback({
+      executionDir: execution.path,
+      payloadDir: fixture.payloadDir,
+      outDir: path.join(fixture.root, "readback-wrong-env"),
+      env: {
+        ...ENV,
+        TIANGONG_LCA_API_BASE_URL: "https://other-env.example.test",
+      },
+      fetchImpl: async (...args) => {
+        wrongEnvQueries += 1;
+        return remote.fetch(...args);
+      },
+      now: () => new Date("2026-08-25T00:05:00.000Z"),
+    }),
+    ({ code }) => code === "publication_readback_target_mismatch",
+  );
+  assert.equal(wrongEnvQueries, 0);
+
+  const snapshotPath = path.join(
+    execution.path,
+    "publication-target-snapshot.json",
+  );
+  const originalSnapshot = await readFile(snapshotPath, "utf8");
+  const tampered = JSON.parse(originalSnapshot);
+  tampered.targetEndpointFingerprint = "0".repeat(64);
+  await writeFile(snapshotPath, canonicalJson(tampered));
+  await assert.rejects(
+    verifyPublicationReadback({
+      executionDir: execution.path,
+      payloadDir: fixture.payloadDir,
+      outDir: path.join(fixture.root, "readback-tampered-snapshot"),
+      env: ENV,
+      fetchImpl: remote.fetch,
+    }),
+    ({ code }) => code === "publication_readback_snapshot_hash_mismatch",
+  );
+  await rm(snapshotPath);
+  await assert.rejects(
+    verifyPublicationReadback({
+      executionDir: execution.path,
+      payloadDir: fixture.payloadDir,
+      outDir: path.join(fixture.root, "readback-missing-snapshot"),
+      env: ENV,
+      fetchImpl: remote.fetch,
+    }),
+    ({ code }) => code === "publication_target_snapshot_missing",
+  );
+});
+
+test("writeCanonical commits atomically without overwriting and execution resume repairs partial directory setup", async (t) => {
+  const fixture = await createWorkflowFixture();
+  t.after(() => rm(fixture.root, { recursive: true, force: true }));
+
+  const atomicDir = path.join(fixture.root, "atomic");
+  const targetFile = path.join(atomicDir, "record.json");
+  await writeCanonical(targetFile, { version: 1 });
+  assert.deepEqual(await readdir(atomicDir), ["record.json"]);
+  await assert.rejects(writeCanonical(targetFile, { version: 2 }), {
+    code: "EEXIST",
+  });
+  assert.equal(
+    await readFile(targetFile, "utf8"),
+    canonicalJson({ version: 1 }),
+  );
+  assert.deepEqual(await readdir(atomicDir), ["record.json"]);
+
+  const remote = createRemote([]);
+  const inspection = await inspectPublicationTarget({
+    planDir: fixture.planDir,
+    payloadDir: fixture.payloadDir,
+    outDir: path.join(fixture.root, "inspection"),
+    env: ENV,
+    fetchImpl: remote.fetch,
+    now: () => new Date("2026-08-25T00:00:00.000Z"),
+  });
+  const approval = await createPublicationApproval({
+    inspectionDir: inspection.path,
+    outDir: path.join(fixture.root, "approval"),
+    confirmPlanSha256: inspection.executablePlanSha256,
+    approvedBy: "manager",
+    expiresAt: "2026-08-25T02:00:00.000Z",
+    now: () => new Date("2026-08-25T00:01:00.000Z"),
+  });
+  const crashedDir = path.join(fixture.root, "execution-crashed");
+  await mkdir(path.join(crashedDir, "events"), { recursive: true });
+  await writeCanonical(
+    path.join(crashedDir, "publication-execution-intent.json"),
+    {
+      schemaVersion: "tiangong.release.publication-execution-intent.v2",
+      approvalSha256: approval.approvalSha256,
+      executablePlanSha256: approval.approval.executablePlanSha256,
+      payloadManifestSha256: approval.approval.payloadManifestSha256,
+      targetId: approval.approval.targetId,
+      stateMapping: approval.approval.stateMapping,
+      managerAttestationRowsHash: null,
+    },
+  );
+  const resumed = await executePublication({
+    approvalDir: approval.path,
+    payloadDir: fixture.payloadDir,
+    outDir: crashedDir,
+    env: ENV,
+    fetchImpl: remote.fetch,
+    now: sequenceClock("2026-08-25T00:02:00.000Z"),
+  });
+  assert.equal(resumed.receipt.status, "published");
+  const readback = await verifyPublicationReadback({
+    executionDir: crashedDir,
+    payloadDir: fixture.payloadDir,
+    outDir: path.join(fixture.root, "readback-after-resume"),
+    env: ENV,
+    fetchImpl: remote.fetch,
+    now: () => new Date("2026-08-25T00:05:00.000Z"),
+  });
+  assert.equal(readback.receipt.status, "verified");
+
+  await writeFile(
+    path.join(crashedDir, "publication-approval.json"),
+    canonicalJson({ tampered: true }),
+  );
+  await assert.rejects(
+    executePublication({
+      approvalDir: approval.path,
+      payloadDir: fixture.payloadDir,
+      outDir: crashedDir,
+      env: ENV,
+      fetchImpl: remote.fetch,
+      now: sequenceClock("2026-08-25T00:06:00.000Z"),
+    }),
+    ({ code }) => code === "publication_execution_resume_mismatch",
   );
 });
 

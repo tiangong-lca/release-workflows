@@ -848,6 +848,59 @@ test("intake, Result Catalog, and resolved one-hop Model complete locally", asyn
   assert.ok(
     backgroundLogs.lines.some((line) => line.includes('"resources":{')),
   );
+
+  const backgroundVersionRoot = path.join(temp, "background-version-plan");
+  const versionedJob = await startMaterializationJob({
+    artifactRoot: backgroundVersionRoot,
+    request: {
+      intakeDir: canonicalIntake.path,
+      artifactRoot: backgroundVersionRoot,
+      processUuids: [`${PROCESS_ID}@01.00.000`],
+      outputType: "result-process",
+      resultProcessLayer: "lci-lcia",
+      firstGeneration: true,
+      resultVersionPlanPath: versionPlanPath,
+    },
+  });
+  let completedVersionedJob;
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    completedVersionedJob = await getMaterializationJob({
+      artifactRoot: backgroundVersionRoot,
+      jobId: versionedJob.jobId,
+    });
+    if (
+      ["succeeded", "failed", "interrupted"].includes(
+        completedVersionedJob.state,
+      )
+    ) {
+      break;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  assert.equal(completedVersionedJob.state, "succeeded");
+  assert.equal(completedVersionedJob.exitCode, 0);
+  const versionedJobResult = JSON.parse(
+    await readFile(completedVersionedJob.resultPath, "utf8"),
+  );
+  assert.equal(versionedJobResult.output, completedVersionedJob.outputPath);
+  const backgroundVersionManifest = JSON.parse(
+    await readFile(
+      path.join(
+        completedVersionedJob.outputPath,
+        "materialization-manifest.json",
+      ),
+      "utf8",
+    ),
+  );
+  assert.equal(
+    backgroundVersionManifest.inputs.resultVersionPlanSha256,
+    hashJson(versionPlan),
+  );
+  assert.equal(
+    backgroundVersionManifest.datasets.find((d) => d.role === "result_process")
+      .version,
+    "08.00.000",
+  );
 });
 
 test("multiple exact source revisions share a Result UUID but receive exact versions", () => {

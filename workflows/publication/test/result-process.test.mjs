@@ -73,17 +73,18 @@ async function prepareApprovedRun(
     expiresAt = "2026-09-17T00:00:00.000Z",
     attestedByUserId = MANAGER,
     reason = "publish attested result process",
+    remote = createPublicationMock({
+      actorUserId: MANAGER,
+      managerActive: true,
+    }),
+    env = ENV,
   } = {},
 ) {
-  const remote = createPublicationMock({
-    actorUserId: MANAGER,
-    managerActive: true,
-  });
   const inspection = await inspectPublicationTarget({
     planDir: fixture.planDir,
     payloadDir: fixture.payloadDir,
     outDir: path.join(fixture.root, `inspection-${fixture.suffix()}`),
-    env: ENV,
+    env,
     fetchImpl: remote.fetch,
     now: () => new Date("2026-09-15T00:00:00.000Z"),
   });
@@ -1981,6 +1982,51 @@ test("Role revocation rejects every prepare, execute and readback call", async (
   assert.equal(run.remote.getRow(IDS.result, VERSION), null);
 });
 
+test("Result Process prepare and independent readback reject a mismatched target environment fingerprint", async (t) => {
+  const fixture = await createMixedFixture();
+  t.after(() => rm(fixture.root, { recursive: true, force: true }));
+  const run = await prepareApprovedRun(fixture);
+  const wrongEnv = {
+    ...ENV,
+    TIANGONG_LCA_API_BASE_URL: "https://staging.example.test",
+  };
+  let wrongEnvCalls = 0;
+  const trackingFetch = async (...args) => {
+    wrongEnvCalls += 1;
+    return run.remote.fetch(...args);
+  };
+  await assert.rejects(
+    prepareResultProcessPublication({
+      approvalDir: run.approval.path,
+      payloadDir: fixture.payloadDir,
+      outDir: path.join(fixture.root, "wrong-env-prepare"),
+      env: wrongEnv,
+      fetchImpl: trackingFetch,
+    }),
+    ({ code }) => code === "result_process_preparation_target_mismatch",
+  );
+  assert.equal(wrongEnvCalls, 0);
+
+  const prepared = await prepareResult(fixture, run, "target-check");
+  const executed = await executeResultProcessExecution(
+    fixture,
+    run,
+    prepared,
+    "target-check",
+  );
+  await assert.rejects(
+    verifyResultProcessReadback({
+      executionDir: executed.path,
+      payloadDir: fixture.payloadDir,
+      outDir: path.join(fixture.root, "wrong-env-readback"),
+      env: wrongEnv,
+      fetchImpl: trackingFetch,
+    }),
+    ({ code }) => code === "result_process_readback_target_mismatch",
+  );
+  assert.equal(wrongEnvCalls, 0);
+});
+
 test("An expired approval cannot authorize a Result Process write", async (t) => {
   const fixture = await createMixedFixture();
   t.after(() => rm(fixture.root, { recursive: true, force: true }));
@@ -2692,9 +2738,16 @@ test("Result Process contracts are strict Draft 2020-12 schemas closed at every 
 test("Result Process CLI exposes prepare, execute and verify with recovery guidance", async (t) => {
   const fixture = await createMixedFixture();
   t.after(() => rm(fixture.root, { recursive: true, force: true }));
-  const run = await prepareApprovedRun(fixture);
-  const server = await run.remote.listen();
+  const remote = createPublicationMock({
+    actorUserId: MANAGER,
+    managerActive: true,
+  });
+  const server = await remote.listen();
   t.after(() => server.close());
+  const run = await prepareApprovedRun(fixture, {
+    remote,
+    env: { ...ENV, TIANGONG_LCA_API_BASE_URL: server.baseUrl },
+  });
   const preparedDir = path.join(fixture.root, "cli-preparation");
   const prepared = await execFileAsync(
     process.execPath,

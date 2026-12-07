@@ -100,24 +100,10 @@ function bundleFromRow(row, { includeLocators = false, summary = false } = {}) {
   return result;
 }
 
-function poolFor(env) {
+export function poolFor(env) {
   const connectionString = required(env, "CONN");
-  let normalizedConnectionString = connectionString;
-  let ssl;
-  try {
-    const parsed = new URL(connectionString);
-    const sslMode = parsed.searchParams.get("sslmode");
-    if (["require", "prefer"].includes(sslMode)) {
-      parsed.searchParams.delete("sslmode");
-      normalizedConnectionString = parsed.toString();
-      ssl = { rejectUnauthorized: false };
-    }
-  } catch {
-    // Let pg report malformed libpq connection strings without echoing them.
-  }
   return new Pool({
-    connectionString: normalizedConnectionString,
-    ...(ssl ? { ssl } : {}),
+    connectionString,
     max: 2,
     connectionTimeoutMillis: 10_000,
     idleTimeoutMillis: 5_000,

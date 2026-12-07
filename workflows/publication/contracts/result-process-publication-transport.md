@@ -1,6 +1,6 @@
 ---
-lastReviewedAt: 2026-11-10
-lastReviewedCommit: 26d26485ca0ae10832418e06c6c6f4f43256fbe1
+lastReviewedAt: 2026-12-07
+lastReviewedCommit: b7e411918723e4a0a89077ecf7b6f0bd52b346a3
 title: Result Process Publication Transport (Release-side consumption notes)
 docType: contract
 scope: workflow

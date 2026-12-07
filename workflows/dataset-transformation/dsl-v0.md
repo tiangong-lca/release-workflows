@@ -16,8 +16,8 @@ checkPaths:
   - workflows/dataset-transformation/lib/**
   - workflows/dataset-transformation/cli.mjs
   - workflows/dataset-transformation/test/**
-lastReviewedAt: 2026-11-08
-lastReviewedCommit: df7d513a37111f16a1ea11afd4bbc6aebf80d6a3
+lastReviewedAt: 2026-12-07
+lastReviewedCommit: b7e411918723e4a0a89077ecf7b6f0bd52b346a3
 lastReviewedNote: "Release #135: reviewed Environment workflow ownership, shared scoped configuration, diagnostic/local setup boundaries and unchanged business artifact/authorization semantics."
 related:
   - README.md
@@ -126,7 +126,7 @@ recommendation 是 F2 建议，不是授权。Frozen Spec 只接受明确 Unit/R
 - canonical dataset index SHA-256；
 - package-set hash；
 - 每个 Process 的 byte SHA-256 与 canonical content hash；
-- 参考 Flow UUID、version、direction 和参考 amount。
+- 参考 Flow UUID、version、direction、location、functionType 和参考 amount。
 
 Result Process 还绑定 source Process / Calculation lineage、LCI exchange identity signature 和 LCIA method UUID/version signature。
 
@@ -281,7 +281,7 @@ group identity 是：
 Flow UUID + Flow Version + Direction + Location + Function Type
 ```
 
-由于所有输入要求具有相同 reference Flow/version/direction，输出 reference amount 必须为 1。Unit Process 路线允许某个非参考 exchange 在部分输入缺失，此时该输入贡献 0；Result Process 路线要求完整 exchange identity set 相同，不把缺失 exchange 当作零。
+由于所有输入要求具有相同 reference Flow/version/direction/location/functionType，输出 reference amount 必须为 1。Unit Process 路线允许某个非参考 exchange 在部分输入缺失，此时该输入贡献 0；Result Process 路线要求完整 exchange identity set 相同，不把缺失 exchange 当作零。
 
 Result Process 的每个 LCIA method `m` 采用相同归一化公式：
 

@@ -15,8 +15,8 @@ whenToUpdate:
   - 当范围、Result Process 内容层或模型连接原则变化时
 checkPaths:
   - workflows/result-materialization/**
-lastReviewedAt: 2026-11-05
-lastReviewedCommit: aa89f18f91ea58953150a61d9c587691479ca467
+lastReviewedAt: 2026-12-07
+lastReviewedCommit: b7e411918723e4a0a89077ecf7b6f0bd52b346a3
 lastReviewedNote: "Release #106: reviewed copy-only historical metadata compatibility and comment preservation; recipe v2 and metadata policy v2 isolate regenerated artifacts without changing identity or numerical reconstruction."
 related:
   - ../README.md

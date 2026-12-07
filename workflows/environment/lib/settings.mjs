@@ -87,6 +87,7 @@ export function settingsForCommand(workflow, argv) {
     return TOOL_SETTINGS;
   }
   if (workflow === "publication") {
+    if (["plan", "payload", "approval"].includes(family)) return [];
     if (family === "result-storage")
       return [
         ...DATABASE_SETTINGS,
@@ -101,10 +102,14 @@ export function settingsForCommand(workflow, argv) {
           ? ["TIANGONG_LCA_API_KEY"]
           : []),
       ];
-    return [
-      ...ACTOR_SETTINGS,
-      ...(argv.includes("--bootstrap-session") ? ["TIANGONG_LCA_API_KEY"] : []),
-    ];
+    if (family === "result-publication")
+      return [
+        ...ACTOR_SETTINGS,
+        ...(argv.includes("--bootstrap-session")
+          ? ["TIANGONG_LCA_API_KEY"]
+          : []),
+      ];
+    return [...ACTOR_SETTINGS, "TIANGONG_LCA_API_KEY"];
   }
   return [];
 }

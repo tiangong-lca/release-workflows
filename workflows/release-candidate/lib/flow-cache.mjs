@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomUUID, X509Certificate } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import {
   mkdir,
@@ -8,6 +8,7 @@ import {
   readFile,
   rename,
   rm,
+  stat,
   writeFile,
 } from "node:fs/promises";
 import path from "node:path";
@@ -38,6 +39,11 @@ const SSH_TRANSPORT_OPTIONS = [
   "-o",
   "ServerAliveCountMax=3",
 ];
+const SSH_CONTROL_TIMEOUT_MS = 30_000;
+const REMOTE_EXPORT_TIMEOUT_MS = 35 * 60 * 1_000;
+const REMOTE_DOWNLOAD_TIMEOUT_MS = 5 * 60 * 1_000;
+const REMOTE_CLEANUP_TIMEOUT_MS = 30_000;
+const MAX_DATABASE_CA_BYTES = 131_072;
 
 export async function inspectFlowCache({
   cacheDir,
@@ -270,17 +276,18 @@ export async function runRemoteFlowCacheExport({
   spawnCommand = runCommand,
 }) {
   validateRemoteHost(remoteHost);
-  const config = remoteExportConfig(env);
+  const config = await remoteExportConfig(env);
   let remoteDir;
   try {
     const created = await spawnCommand(
       "ssh",
       [
         ...SSH_TRANSPORT_OPTIONS,
+        "--",
         remoteHost,
         "mktemp -d /tmp/tiangong-release-flow-cache.XXXXXXXX",
       ],
-      { maxOutputBytes: 4_096 },
+      { maxOutputBytes: 4_096, timeoutMs: SSH_CONTROL_TIMEOUT_MS },
     );
     requireCommandSuccess(created, "flow_cache_remote_workspace_failed");
     remoteDir = created.stdout.trim();
@@ -295,18 +302,20 @@ export async function runRemoteFlowCacheExport({
       [
         "-q",
         ...SSH_TRANSPORT_OPTIONS,
+        "--",
         REMOTE_EXPORT_SCRIPT,
         `${remoteHost}:${remoteScript}`,
       ],
-      { maxOutputBytes: 65_536 },
+      { maxOutputBytes: 65_536, timeoutMs: SSH_CONTROL_TIMEOUT_MS },
     );
     requireCommandSuccess(copied, "flow_cache_remote_script_copy_failed");
     const executed = await spawnCommand(
       "ssh",
-      [...SSH_TRANSPORT_OPTIONS, remoteHost, "python3", remoteScript],
+      [...SSH_TRANSPORT_OPTIONS, "--", remoteHost, "python3", remoteScript],
       {
         input: `${JSON.stringify(config)}\n`,
         maxOutputBytes: 1_048_576,
+        timeoutMs: REMOTE_EXPORT_TIMEOUT_MS,
       },
     );
     if (executed.code !== 0) {
@@ -329,8 +338,16 @@ export async function runRemoteFlowCacheExport({
     if (remoteDir)
       await spawnCommand(
         "ssh",
-        [...SSH_TRANSPORT_OPTIONS, remoteHost, "rm", "-rf", "--", remoteDir],
-        { maxOutputBytes: 65_536 },
+        [
+          ...SSH_TRANSPORT_OPTIONS,
+          "--",
+          remoteHost,
+          "rm",
+          "-rf",
+          "--",
+          remoteDir,
+        ],
+        { maxOutputBytes: 65_536, timeoutMs: SSH_CONTROL_TIMEOUT_MS },
       ).catch(() => {});
   }
 }
@@ -340,10 +357,12 @@ async function downloadToFile({
   destination,
   fetchImpl,
   maximumByteSize,
+  timeoutMs = REMOTE_DOWNLOAD_TIMEOUT_MS,
 }) {
+  const signal = AbortSignal.timeout(timeoutMs);
   let response;
   try {
-    response = await fetchImpl(url, { redirect: "follow" });
+    response = await fetchImpl(url, { redirect: "error", signal });
   } catch {
     fail(
       "flow_cache_remote_download_failed",
@@ -361,6 +380,8 @@ async function downloadToFile({
   let byteSize = 0;
   try {
     for await (const value of response.body) {
+      if (signal.aborted)
+        throw signal.reason ?? new Error("Download timed out");
       const chunk = Buffer.from(value);
       hash.update(chunk);
       byteSize += chunk.byteLength;
@@ -461,12 +482,17 @@ function validateCacheRecord(line, lineNumber) {
     );
 }
 
-async function deleteTemporaryObject({ transfer, fetchImpl }) {
+async function deleteTemporaryObject({
+  transfer,
+  fetchImpl,
+  timeoutMs = REMOTE_CLEANUP_TIMEOUT_MS,
+}) {
   let response;
   try {
     response = await fetchImpl(transfer.deleteUrl, {
       method: "DELETE",
-      redirect: "follow",
+      redirect: "error",
+      signal: AbortSignal.timeout(timeoutMs),
     });
   } catch {
     fail(
@@ -518,7 +544,26 @@ function validateRemoteTransfer(value) {
   return value;
 }
 
-function remoteExportConfig(env) {
+async function readDatabaseCaPem(filename) {
+  try {
+    const resolved = path.resolve(filename);
+    const info = await stat(resolved);
+    if (!info.isFile() || info.size === 0 || info.size > MAX_DATABASE_CA_BYTES)
+      throw new Error();
+    const bytes = await readFile(resolved);
+    if (bytes.length > MAX_DATABASE_CA_BYTES) throw new Error();
+    const pem = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    new X509Certificate(pem);
+    return pem;
+  } catch {
+    fail(
+      "flow_cache_remote_database_ca_invalid",
+      "Configured database CA file is unreadable or not a valid X.509 certificate",
+    );
+  }
+}
+
+async function remoteExportConfig(env) {
   const required = [
     "CONN",
     "S3_ENDPOINT",
@@ -534,9 +579,29 @@ function remoteExportConfig(env) {
       `Remote cache refresh requires: ${missing.join(", ")}`,
       { missing },
     );
+  let connectionString = env.CONN.trim();
+  let caFile = env.RELEASE_DATABASE_CA_FILE?.trim() || null;
+  try {
+    const parsed = new URL(connectionString);
+    const sslrootcert = parsed.searchParams.get("sslrootcert")?.trim() || null;
+    if (sslrootcert) {
+      if (caFile && path.resolve(caFile) !== path.resolve(sslrootcert))
+        fail(
+          "flow_cache_remote_configuration_invalid",
+          "CONN sslrootcert conflicts with RELEASE_DATABASE_CA_FILE",
+        );
+      caFile = sslrootcert;
+      parsed.searchParams.delete("sslrootcert");
+      connectionString = parsed.toString();
+    }
+  } catch (error) {
+    if (String(error?.code).startsWith("flow_cache_")) throw error;
+  }
+  const databaseCaPem = caFile ? await readDatabaseCaPem(caFile) : null;
   return {
     schemaVersion: "tiangong.release.elementary-flow-cache-export-request.v1",
-    connectionString: env.CONN.trim(),
+    connectionString,
+    ...(databaseCaPem ? { databaseCaPem } : {}),
     s3Endpoint: env.S3_ENDPOINT.trim(),
     s3Region: env.S3_REGION.trim(),
     s3Bucket: env.S3_BUCKET.trim(),
@@ -556,7 +621,7 @@ function validateRemoteHost(host) {
       "flow_cache_remote_host_missing",
       "Remote cache refresh requires --remote-host or RELEASE_FLOW_CACHE_REMOTE_HOST",
     );
-  if (!/^[A-Za-z0-9._-]+$/u.test(host ?? ""))
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$/u.test(host ?? ""))
     fail(
       "flow_cache_remote_host_invalid",
       "Remote host must be one configured SSH host name",
@@ -597,13 +662,33 @@ function requireCommandSuccess(result, code) {
 async function runCommand(
   command,
   args,
-  { input, maxOutputBytes = 1_048_576 } = {},
+  {
+    input,
+    maxOutputBytes = 1_048_576,
+    timeoutMs = SSH_CONTROL_TIMEOUT_MS,
+  } = {},
 ) {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(command, args, {
+      stdio: ["pipe", "pipe", "pipe"],
+      shell: false,
+    });
     let stdout = Buffer.alloc(0);
     let stderr = Buffer.alloc(0);
     let exceeded = false;
+    let timedOut = false;
+    let killTimer;
+    const timeout = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGTERM");
+      killTimer = setTimeout(() => child.kill("SIGKILL"), 2_000);
+      killTimer.unref();
+    }, timeoutMs);
+    timeout.unref();
+    const clearTimers = () => {
+      clearTimeout(timeout);
+      if (killTimer) clearTimeout(killTimer);
+    };
     const capture = (current, chunk) => {
       const next = Buffer.concat([current, chunk]);
       if (next.byteLength > maxOutputBytes) {
@@ -613,14 +698,27 @@ async function runCommand(
       }
       return next;
     };
+    child.stdin.on("error", () => {});
     child.stdout.on("data", (chunk) => {
       stdout = capture(stdout, chunk);
     });
     child.stderr.on("data", (chunk) => {
       stderr = capture(stderr, chunk);
     });
-    child.on("error", reject);
+    child.on("error", (error) => {
+      clearTimers();
+      reject(error);
+    });
     child.on("close", (code) => {
+      clearTimers();
+      if (timedOut) {
+        const error = new Error(
+          "Remote cache transport command timed out before completing",
+        );
+        error.code = "flow_cache_remote_command_timed_out";
+        reject(error);
+        return;
+      }
       if (exceeded) {
         const error = new Error(
           "Remote cache transport exceeded its bounded output contract",
@@ -717,26 +815,15 @@ async function verifyArtifact(root, manifest) {
     hash.update(chunk);
   return hash.digest("hex") === manifest.artifact.sha256;
 }
-function createPool(env) {
+export function createPool(env) {
   const connectionString = env.CONN?.trim();
   if (!connectionString)
     fail(
       "database_configuration_missing",
       "CONN is required to inspect or refresh the Elementary Flow cache",
     );
-  let normalizedConnectionString = connectionString;
-  let ssl;
-  try {
-    const parsed = new URL(connectionString);
-    if (["require", "prefer"].includes(parsed.searchParams.get("sslmode"))) {
-      parsed.searchParams.delete("sslmode");
-      normalizedConnectionString = parsed.toString();
-      ssl = { rejectUnauthorized: false };
-    }
-  } catch {}
   return new Pool({
-    connectionString: normalizedConnectionString,
-    ...(ssl ? { ssl } : {}),
+    connectionString,
     max: 1,
     connectionTimeoutMillis: 10_000,
     application_name: "tiangong-lca-release-flow-cache",

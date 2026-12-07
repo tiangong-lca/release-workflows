@@ -7,7 +7,7 @@ import {
   nearlyEqual,
   sha256Bytes,
 } from "./common.mjs";
-import { FAMILY_PATHS, referenceDescriptor } from "./analysis.mjs";
+import { FAMILY_PATHS, asArray, referenceDescriptor } from "./analysis.mjs";
 
 const NUMERIC_KEYS = new Set([
   "meanAmount",
@@ -114,8 +114,9 @@ function aggregateExchanges(inputs, weights, prototypeKey, frozenSpec) {
   for (const input of inputs) {
     const reference = referenceDescriptor(input);
     const inputWeight = weights.get(input.key);
-    for (const exchange of input.document.processDataSet.exchanges?.exchange ??
-      []) {
+    for (const exchange of asArray(
+      input.document.processDataSet.exchanges?.exchange,
+    )) {
       const amount = Number(exchange.resultingAmount ?? exchange.meanAmount);
       if (!Number.isFinite(amount))
         fail(
@@ -131,8 +132,14 @@ function aggregateExchanges(inputs, weights, prototypeKey, frozenSpec) {
       };
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(contribution);
-      if (String(exchange["@dataSetInternalID"]) === reference.internalId)
+      if (String(exchange["@dataSetInternalID"]) === reference.internalId) {
+        if (referenceGroupKey && referenceGroupKey !== key)
+          fail(
+            "process_reference_group_mismatch",
+            "Selected Processes do not share one exact reference exchange identity",
+          );
         referenceGroupKey = key;
+      }
     }
   }
   if (!referenceGroupKey)
@@ -209,8 +216,9 @@ function unionDataSources(contributions) {
   const sources = [];
   const seen = new Set();
   for (const { exchange } of contributions)
-    for (const source of exchange.referencesToDataSource
-      ?.referenceToDataSource ?? []) {
+    for (const source of asArray(
+      exchange.referencesToDataSource?.referenceToDataSource,
+    )) {
       const hash = hashJson(source);
       if (seen.has(hash)) continue;
       seen.add(hash);
