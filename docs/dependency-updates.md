@@ -15,9 +15,9 @@ checkPaths:
   - .github/dependabot.yml
   - docs/dependency-updates.md
   - pnpm-lock.yaml
-lastReviewedAt: 2026-11-25
-lastReviewedCommit: eac166762de39b47b9d9224748972d1aa4cfdbb7
-lastReviewedNote: "Release #103: reviewed SDK 0.6.0 adoption and nonblocking dependency engines policy on unchanged Node 24.22.0; complete native/workflow checks pass, and calculation/publication authority is unchanged."
+lastReviewedAt: 2026-12-22
+lastReviewedCommit: 475508373efd5cdfb30c99a751fdd58ba6ea4d28
+lastReviewedNote: "Release #181: reviewed scoped exceljs>unzipper 0.12.5 override for GHSA-2756-j7rr-9464 alongside existing exceljs>uuid override and unchanged minimumReleaseAge policy."
 related:
   - ../AGENTS.md
   - ../.github/workflows/ci.yml
