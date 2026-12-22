@@ -12,6 +12,8 @@ savePrefix: ""
 pmOnFail: error
 overrides:
   "exceljs>uuid": 11.1.1
+  # GHSA-2756-j7rr-9464: patch exceljs's unzipper transitive dependency to 0.12.5.
+  "exceljs>unzipper": 0.12.5
 minimumReleaseAge: 1440
 minimumReleaseAgeExclude:
   - "@aws-sdk/client-s3@3.1117.0"

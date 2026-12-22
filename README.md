@@ -19,9 +19,9 @@ checkPaths:
   - docs/architecture.md
   - workflows/**
   - .docpact/config.yaml
-lastReviewedAt: 2026-12-07
-lastReviewedCommit: 0c20196100425d34081bb0d4021c569a5ff07c10
-lastReviewedNote: "Release #173: reviewed cross-platform background job runner and cancel-race fix, unified NFC canonical JSON/hashJson across all four workflows, dead-code removal, and cross-workflow parity/golden tests; repository purpose and workflow boundaries remain unchanged."
+lastReviewedAt: 2026-12-22
+lastReviewedCommit: 475508373efd5cdfb30c99a751fdd58ba6ea4d28
+lastReviewedNote: "Release #181: reviewed scoped exceljs>unzipper 0.12.5 override in pnpm-workspace.yaml for GHSA-2756-j7rr-9464; repository purpose and workflow boundaries remain unchanged."
 related:
   - AGENTS.md
   - docs/architecture.md
