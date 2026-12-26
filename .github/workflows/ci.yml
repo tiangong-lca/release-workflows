@@ -156,6 +156,23 @@ jobs:
           matrix.os == 'ubuntu-latest' &&
           contains(format(',{0},', vars.CI_LOCAL_PLATFORMS), ',linux-x64,')
         ) && fromJSON(format('["self-hosted","tg-release-workflows-linux-x64","tg-run-{0}-{1}"]', github.run_id, github.run_attempt))
+        || (
+          github.repository == 'tiangong-lca/release-workflows' &&
+          github.repository_id == '1303409650' &&
+          github.repository_owner_id == '327771381' &&
+          github.actor != 'dependabot[bot]' &&
+          (
+            github.event_name == 'workflow_dispatch' ||
+            (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+            (
+              github.event_name == 'pull_request' &&
+              github.event.pull_request.head.repo.full_name == github.repository &&
+              github.event.pull_request.user.login != 'dependabot[bot]'
+            )
+          ) &&
+          matrix.os == 'macos-15' &&
+          contains(format(',{0},', vars.CI_LOCAL_PLATFORMS), ',darwin-arm64,')
+        ) && fromJSON(format('["self-hosted","tg-release-workflows-darwin-arm64","tg-run-{0}-{1}"]', github.run_id, github.run_attempt))
         || matrix.os
       }}
     steps:
