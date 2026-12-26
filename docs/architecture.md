@@ -17,9 +17,9 @@ checkPaths:
   - README.md
   - .docpact/config.yaml
   - workflows/**
-lastReviewedAt: 2026-12-22
-lastReviewedCommit: 475508373efd5cdfb30c99a751fdd58ba6ea4d28
-lastReviewedNote: "Release #181: reviewed scoped exceljs>unzipper 0.12.5 override in pnpm-workspace.yaml for GHSA-2756-j7rr-9464; workflow topology and ownership boundaries remain unchanged."
+lastReviewedAt: 2026-12-27
+lastReviewedCommit: 1edac4a5a68ea3d44e778c774601364745ba0d27
+lastReviewedNote: "Reviewed fail-closed opt-in darwin-arm64 CI_LOCAL_PLATFORMS routing in .github/workflows/ci.yml; workflow topology and ownership boundaries remain unchanged."
 related:
   - ../AGENTS.md
   - ../README.md
