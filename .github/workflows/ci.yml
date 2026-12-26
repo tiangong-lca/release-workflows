@@ -104,7 +104,7 @@ jobs:
         with:
           version: 11.24.0
           runtime: node@24.22.0
-          cache: ${{ runner.environment == 'github-hosted' }}
+          cache: true
           install: false
 
       - name: Install dependencies
@@ -166,7 +166,7 @@ jobs:
         with:
           version: 11.24.0
           runtime: node@24.22.0
-          cache: ${{ runner.environment == 'github-hosted' }}
+          cache: true
           install: false
       - name: Install frozen dependencies
         run: pnpm install --frozen-lockfile
