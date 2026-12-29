@@ -105,7 +105,10 @@ test("active package commands and automation are pnpm-only", () => {
   );
   assert.match(ci, /version:\s*11\.24\.0/);
   assert.match(ci, /runtime:\s*node@24\.22\.0/);
-  assert.match(ci, /cache:\s*true/);
+  assert.match(
+    ci,
+    /cache:\s*\$\{\{\s*runner\.environment == 'github-hosted'\s*\}\}/,
+  );
   assert.match(ci, /install:\s*false/);
   assert.doesNotMatch(ci, /pnpm\/action-setup@/);
   assert.doesNotMatch(ci, /actions\/setup-node@/);
